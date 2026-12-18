@@ -687,8 +687,16 @@
   function buildUI() {
     stagePills(); viewButtons(); legendFold(true); scenarios(); controls(); story(); calcSection(); places(); docs(); compareFig(); clockText(); wire(); viewState();
   }
-  async function start3d() {
+  // Everything the GPU holds is made in build3d, so it can be made again when the device is lost (bring3d, lost3d): without
+  // that, the 3D model would be gone until the page is reloaded, while the labels and panels carry on.
+  let samples = 4, losses = [], fresh = false, hookDev = null;
+  const waiting = (on) => { $("#wait").hidden = !on; }; // the GPU can take several seconds the first time a browser uses it
+  async function build3d() {
     const canvas = $("#c");
+    // asked for first: it can take a second or more, and the model is built meanwhile
+    const opening = GPU.open({ timing: BENCH || query.has("timing"), failed: (why, dev) => { if (why === "memory") samples = 1; if (g && g.device === dev) lost3d(); } });
+    opening.catch(() => {});
+    WORLD.rnd.restart(); WIDE_BUILD.restart(); // the same trees and windows each time
     const img = new Image(); img.src = AERIAL; await img.decode();
     const bmp = await createImageBitmap(img);
     // pixels for the trees, and the lamp light map
@@ -702,26 +710,47 @@
     const lx = lm.getContext("2d"); lx.fillStyle = "#000"; lx.fillRect(0, 0, lm.width, lm.height); lx.globalCompositeOperation = "lighter";
     for (const [x, , z, warm] of site.lamps) { const u = (x / M - E.west) / (E.east - E.west) * lm.width, v = (z / M - E.north) / (E.south - E.north) * lm.height, r = (warm ? 13 : 20) / ((E.east - E.west) * M) * lm.width; const gr = lx.createRadialGradient(u, v, 0, u, v, r); gr.addColorStop(0, warm ? "rgba(255,190,110,.55)" : "rgba(220,230,255,.5)"); gr.addColorStop(1, "rgba(0,0,0,0)"); lx.fillStyle = gr; lx.beginPath(); lx.arc(u, v, r, 0, 7); lx.fill(); }
     const lbmp = await createImageBitmap(lm);
-    g = await GPU.init(canvas, { samples: 4, aerial: bmp, lamps: lbmp, land: wide.tex, landLights: wide.lights, timing: BENCH || query.has("timing") });
-    view = g.view();
-    const mk = (m, extraProps) => Object.assign({ buf: g.buffer(m.out()), count: m.count() }, extraProps);
-    meshes = [mk(wide.mesh), mk(site.base, { ghost: true }), mk(site.built, { design: "built" }), mk(site.design, { design: "design", hide: true })];
+    const gp = GPU.init(canvas, await opening, { samples, aerial: bmp, lamps: lbmp, land: wide.tex, landLights: wide.lights });
+    const mk = (m, extraProps) => Object.assign({ buf: gp.buffer(m.out()), count: m.count() }, extraProps);
+    meshes = [mk(wide.mesh), mk(site.base, { ghost: true }), mk(site.built, { design: "built" }), mk(site.design, { design: "design" })];
+    for (const m of meshes) if (m.design) m.hide = m.design !== S.design;
     // once on the GPU, the vertex arrays and the painted maps aren't needed in memory any more
     wide.mesh = wide.tex = wide.lights = site.base = site.built = site.design = null;
-    vGPU = { buf: g.device.createBuffer({ size: vBuf.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), count: 0 }; meshes.push(vGPU);
+    vGPU = { buf: gp.device.createBuffer({ size: vBuf.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), count: 0 }; meshes.push(vGPU);
     site.lanes = [WORLD.trace(WORLD.offset(site.blvd, -1.8), G, 0.15), WORLD.trace(WORLD.offset(site.blvd, 1.8), G, 0.15)];
     // traffic crosses the discharge channel on the bridge's deck, not down at the water
     for (const ln of site.lanes) for (const p of ln.P) if (site.onBridge(p[0] / M, p[2] / M)) p[1] = Math.max(p[1], site.bridgeY + 0.15);
     const railPts = SITE.rail.filter((r) => /San Diego/.test(r.name)).map((r) => r.pts).sort((a, b) => b.length - a.length)[0];
     site.rail = railPts ? WORLD.trace(railPts.filter((p) => p[0] > -60 && p[0] < 260 && p[1] > -300 && p[1] < 140), G, 0.4) : null;
-    flowList = FLOWS.map((f) => Object.assign({}, f, { tr: site.traces[f.id], p: { half: 0.5, speed: 10, gap: 20, alpha: 1, reveal: 0, hi: 0, lift: 0, len: site.traces[f.id].len, col: hex(f.color) } }));
-    const fl = WORLD.flowLines(flowList); flowB = { buf: g.buffer(fl), count: fl.length / 10 };
+    const was = flowList; // after a lost device the lines go on from where they were
+    flowList = FLOWS.map((f, i) => Object.assign({}, f, { tr: site.traces[f.id], p: was[i] ? was[i].p : { half: 0.5, speed: 10, gap: 20, alpha: 1, reveal: 0, hi: 0, lift: 0, len: site.traces[f.id].len, col: hex(f.color) } }));
+    const fl = WORLD.flowLines(flowList); flowB = { buf: gp.buffer(fl), count: fl.length / 10 };
     BB_GLOW_MAX = site.lamps.length + wide.glows.length + 200; bbData = new Float32Array((BB_GLOW_MAX + GAUGES.length) * 12);
     glowN = 0; for (const [x, y, z, warm] of site.lamps) glow(x, y, z, warm ? 3.2 : 4, warm ? 0.8 : 0.6, warm ? 0.6 : 0.65, warm ? 0.38 : 0.72, 0.75, x * 0.13 + z * 0.07);
     // street lights through the neighborhoods around (sodium-warm on the main roads)
     for (const [x, y, z, main] of wide.glows) glow(x, y, z, 3.5, 1, main ? 0.72 : 0.82, main ? 0.42 : 0.6, 0.55, x * 0.011 + z * 0.017);
     glowStatic = glowN;
-    bbs = { buf: g.device.createBuffer({ size: bbData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), count: BB_GLOW_MAX + GAUGES.length, glows: BB_GLOW_MAX };
+    bbs = { buf: gp.device.createBuffer({ size: bbData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), count: BB_GLOW_MAX + GAUGES.length, glows: BB_GLOW_MAX };
+    if (gp.device.failed) throw new Error("GPU device lost while building");
+    g = gp; view = g.view(); lastVP.fill(0); tagsDirty = true; fresh = true;
+  }
+  async function bring3d() {
+    waiting(true);
+    for (let n = 0; ; n++) { try { return await build3d(); } catch (err) { if (n >= 2 || !navigator.gpu || /no-adapter/.test(err.message)) throw err; } }
+  }
+  function lost3d() {
+    g = view = null; // the frame loop goes on, without drawing
+    const now = performance.now(); losses = losses.filter((t) => now - t < 60000); losses.push(now);
+    (losses.length > 3 ? Promise.reject(new Error("The GPU device keeps being lost")) : bring3d()).catch(no3d);
+  }
+  function no3d(err) {
+    console.warn(err); g = view = null; waiting(false); document.body.classList.add("e"); $("#menu").hidden = true; document.body.classList.remove("m");
+    if (navigator.gpu) { $("#nogpu").innerHTML = 'The 3D model couldn\'t start, so the 2D map is shown instead. Every control and number still works. <button class="linkbtn">Try again</button>'; $("#nogpu button").onclick = () => location.reload(); }
+    $("#nogpu").hidden = false; $("#c").hidden = true; setView("2d");
+  }
+  async function start3d() {
+    const canvas = $("#c");
+    await bring3d();
     makeTags(); tagGauges();
     applyHorizon($("#scene").clientHeight);
     setPose(VIEWS.reset.pose);
@@ -770,11 +799,11 @@
   }
   // the Goals plugin's shared controls
   function hook() {
-    const H = window.SceneHook;
+    const H = window.SceneHook; hookDev = g.device;
     H.sdp = (x, y, z) => { const gy = G.top(x / M, z / M); return clamp(gy - y, -1, 1); };
     H.ready({ F: cam, X: "x", Y: "y", Z: "z", YAW: "yaw", PITCH: "pitch", V: ["vx", "vy", "vz"], poses: POSES, look: (x, y, z, ax, ay, az) => setPose([x, y, z, ax, ay, az]), canvas: $("#c"), get U() { return hookU; }, device: g.device, format: g.format, depth: "depth24plus", samples: () => 4, zoom: (k) => { zoomK = k; }, tan0: Math.tan(FOV / 2), menu: () => menuOpen, cine: () => touring, bounds: { r: 2600, y0: -9, y1: 1600 }, sound: { muted: audio.muted, mute: () => audio.mute() } });
   }
-  const hookU = new Float32Array(36), hookDraw = (pass) => SceneHook.draw(pass);
+  const hookU = new Float32Array(36), hookDraw = (pass) => { if (g.device === hookDev) SceneHook.draw(pass); }; // what it draws was made with the first device
 
   // ================= the frame =================
   const stats = { n: 0, acc: 0, frames: [], gpu: [] };
@@ -785,7 +814,7 @@
     const t = ts / 1000, rawDt = last ? t - last : 0; last = t;
     const dt = Math.min(0.05, rawDt);
     const held = rawDt === 0 && prevT === ts; prevT = ts; heldT = dt === 0 ? heldT + 1 : 0;
-    if (BENCH && stats.frames.length < 4000 && touring) { stats.frames.push(rawDt * 1000); if (g.gpuMs) stats.gpu.push(g.gpuMs); }
+    if (BENCH && stats.frames.length < 4000 && touring) { stats.frames.push(rawDt * 1000); if (g && g.gpuMs) stats.gpu.push(g.gpuMs); }
     simT += dt; if (!S.flowsPaused) flowT += dt; revealT += dt;
     if (S.playing && dt) { S.hour = (S.hour + dt * (2 / 60)) % 24; $("#hour").value = S.hour.toFixed(2); if (((simT * 10) | 0) % 5 === 0) clockText(); if (Math.floor(S.hour * 30) !== Math.floor((S.hour - dt * 2 / 60) * 30)) recompute(); }
     const hooked = window.SceneHook && SceneHook.step(dt);
@@ -800,7 +829,7 @@
     const cp = Math.cos(cam.pitch); eye[0] = cam.x; eye[1] = cam.y; eye[2] = cam.z;
     camLook[0] = cam.x + Math.sin(cam.yaw) * cp; camLook[1] = cam.y + Math.sin(cam.pitch); camLook[2] = cam.z - Math.cos(cam.yaw) * cp;
     const W = Math.max(1, Math.round($("#scene").clientWidth * devicePixelRatio)), H = Math.max(1, Math.round($("#scene").clientHeight * devicePixelRatio));
-    if (S.view === "3d") {
+    if (S.view === "3d" && g) {
       g.resize(W, H); applyHorizon(H / devicePixelRatio);
       GPU.mat.look(eye, camLook, undefined, view.V);
       // far enough for the sea's horizon; the near plane moves out with height above the ground, which keeps depth precise far away
@@ -814,10 +843,11 @@
       g.device.queue.writeBuffer(bbs.buf, 0, bbData);
       bbs.hideTop = true;
       g.frame(meshes, flowB, bbs, undefined, window.SceneHook && SceneHook.draw ? hookDraw : undefined);
+      if (fresh) { fresh = false; g.device.queue.onSubmittedWorkDone().then(() => { if (g) waiting(false); }, () => {}); }
       placeTags();
     }
     audio.step(simT, heldT > 6);
-    if (!$("#stats").hidden) { stats.n++; stats.acc += rawDt; if (stats.acc > 0.5) { $("#stats").textContent = `${(stats.n / stats.acc).toFixed(0)} fps · GPU ${g.timing ? g.gpuMs.toFixed(2) + " ms" : "n/a"}`; stats.n = 0; stats.acc = 0; } }
+    if (!$("#stats").hidden) { stats.n++; stats.acc += rawDt; if (stats.acc > 0.5) { $("#stats").textContent = `${(stats.n / stats.acc).toFixed(0)} fps · GPU ${g && g.timing ? g.gpuMs.toFixed(2) + " ms" : "n/a"}`; stats.n = 0; stats.acc = 0; } }
     requestAnimationFrame(loop);
   }
 
@@ -837,9 +867,6 @@
 
   buildUI();
   if (SHOT) hideMenu();
-  start3d().catch((err) => {
-    console.warn(err); document.body.classList.add("e"); $("#nogpu").hidden = false; $("#menu").hidden = true; document.body.classList.remove("m");
-    $("#c").hidden = true; setView("2d");
-  });
+  start3d().catch(no3d);
   if (BENCH) { hideMenu(); setTimeout(() => tour(true), 1500); }
 })();

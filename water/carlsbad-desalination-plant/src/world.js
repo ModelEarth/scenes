@@ -3,7 +3,7 @@
 const WORLD = (() => {
   const M = 2;
   const hex = (h) => [parseInt(h.slice(1, 3), 16) / 255, parseInt(h.slice(3, 5), 16) / 255, parseInt(h.slice(5, 7), 16) / 255];
-  const rnd = (() => { let s = 7; return () => ((s = (s * 16807) % 2147483647) / 2147483647); })();
+  const rnd = (() => { let s = 7; const f = () => ((s = (s * 16807) % 2147483647) / 2147483647); f.restart = () => { s = 7; }; return f; })();
   function groundFn(S) {
     const g = S.ground, C = g.cols, R = g.rows, st = g.step, x0 = S.extents.west, z0 = S.extents.north;
     const H = new Float32Array(C * R), raw = g.h;

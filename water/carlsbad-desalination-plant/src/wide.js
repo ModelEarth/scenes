@@ -5,7 +5,7 @@
    and street lights along the main roads. Everything here is in meters, x east and z south. */
 const WIDE_BUILD = (() => {
   const { M, hex, Mesh, earcut, inPoly } = WORLD;
-  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  let seed = 11; const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647), restart = () => { seed = 11; };
   // ---- decode the compact streams
   function decode(D) {
     const [x0, z0, step, cols, rows] = D.ext, h = new Float32Array(cols * rows);
@@ -230,5 +230,5 @@ const WIDE_BUILD = (() => {
     }
     return { mesh: m, tex: P.tex, lights, ext: P.ext, glows, ground, nT, nB: W.blds.length };
   }
-  return { build, tree, decode };
+  return { restart, build, tree, decode };
 })();
