@@ -1,0 +1,26 @@
+[
+  {
+    "id": 1,
+    "file": "mockups/mockup-1.png",
+    "title": "Tree in the square",
+    "tests": "Arrangement: the festival centered in the square, a lantern loop around a tall Victorian tree, seen from across 5th Street"
+  },
+  {
+    "id": 2,
+    "file": "mockups/mockup-2.png",
+    "title": "Festival down 5th Street",
+    "tests": "Arrangement and scale: the celebration strung along 5th Street at eye level, the tree at the square's mouth"
+  },
+  {
+    "id": 3,
+    "file": "mockups/mockup-3.png",
+    "title": "Three Spirits districts",
+    "tests": "Focal point: Christmas Past, Present and Yet to Come as three districts, seen from above"
+  },
+  {
+    "id": 4,
+    "file": "mockups/mockup-4.png",
+    "title": "Into the afterglow",
+    "tests": "Color balance: the rust and butterscotch dust palette, looking west into the just-set sun with blue-violet haze"
+  }
+]

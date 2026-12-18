@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>City Holiday Celebrations: Tech Square</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--ink:#eef0f8;--dim:#aab0c8;--panel:rgba(12,14,26,.78);--line:rgba(255,255,255,.12);--gold:#f0b860}
+html,body{margin:0;height:100%;background:#05060c;color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+[hidden]{display:none!important}
+canvas{display:block;width:100vw;height:100vh;touch-action:none;cursor:crosshair}
+#msg{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;font-size:16px;color:var(--ink);background:#05060c}
+#menu{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;padding:22px 24px;background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(6px)}
+#menu h1{margin:0;font-size:22px;font-weight:650;letter-spacing:.01em}
+#menu p{margin:6px 0 14px;color:var(--dim)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+button{font:inherit;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:9px;padding:8px 13px;cursor:pointer}
+button:hover{background:rgba(255,255,255,.14)}
+button.main{background:var(--gold);color:#1a1206;border-color:transparent;font-weight:650;padding:9px 22px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin-top:12px;color:var(--dim);font-size:13px}
+.keys b{color:var(--ink);font-weight:600}
+#hud{position:fixed;left:10px;top:10px;margin:0;padding:6px 10px;background:rgba(0,0,0,.55);border-radius:8px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre;pointer-events:none}
+#tb{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);display:none;gap:6px}
+#tb button{min-width:40px;min-height:40px;padding:6px 10px;background:rgba(10,12,22,.6)}
+@media (pointer:coarse){#tb{display:flex}}
+body:not(.ready) #menu .row,body:not(.ready) #menu .keys{opacity:.4;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="msg" hidden></div>
+<pre id="hud" hidden></pre>
+<div id="menu">
+  <h1>City Holiday Celebrations</h1>
+  <p>Tech Square on 5th Street, Midtown Atlanta, on a snowy winter night: A Christmas Carol as a festival of lights, kept by animal bots.</p>
+  <div class="row"><button id="start" class="main">Start</button><button id="tourB">Tour (T)</button><button id="blizB">Blizzard (B)</button><button id="soundB">Sound: on</button><button id="statsB">Stats: off</button></div>
+  <div class="row"><button data-pose="1">1 Across 5th</button><button data-pose="2">2 Afterglow</button><button data-pose="3">3 Great tree</button><button data-pose="4">4 Lobby</button><button data-pose="5">5 Christmas Present</button><button data-pose="6">6 Three Spirits</button><button data-pose="7">7 Aerial</button></div>
+  <div class="keys"><b>Arrows</b><span>Move (Shift for fast), Q / E down and up.<br>In menus, Left and Right arrows step through.</span><b>A-D W-S</b><span>Turn left and right · tilt up and down</span><b>Z</b><span>Swap arrows with A-D W-S keys.<br>Hold Z to swap only while it's held</span><b>Mouse</b><span>Look (click the view to capture the pointer)</span><b>1 to 7</b><span>Viewpoints</span><b>T</b><span>Guided tour</span><b>B</b><span>Blizzard: the tour again while two feet of snow fall</span><b>M · H · Esc</b><span>Mute · stats · this menu</span><b>Touch</b><span>One finger looks, two fingers move</span></div>
+</div>
+<div id="tb"><button data-pose="1">1</button><button data-pose="2">2</button><button data-pose="3">3</button><button data-pose="4">4</button><button data-pose="5">5</button><button data-pose="6">6</button><button data-pose="7">7</button><button id="tbT">T</button><button id="tbB" title="Blizzard">❄</button><button id="tbM">☰</button></div>
+<script src="/project/goals/world/scene-nav.js"></script>
+<script>/*SCRIPT*/</script>
+</body>
+</html>

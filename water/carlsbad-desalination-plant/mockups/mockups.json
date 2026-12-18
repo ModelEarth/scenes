@@ -1,0 +1,56 @@
+[
+  {
+    "id": 1,
+    "file": "mockups/mockup-1.png",
+    "title": "Overview: isometric from the south-west",
+    "tests": "Arrangement baseline: the whole site in one isometric view with every overlay in place (badge, stage pills, caption, time strip, view buttons, legend)."
+  },
+  {
+    "id": 2,
+    "file": "mockups/mockup-2.png",
+    "title": "Map first: 2D north-up",
+    "tests": "Arrangement: the 2D map as the opening view, the same parts and flows drawn from above with north up, flows widened to read at map scale."
+  },
+  {
+    "id": 3,
+    "file": "mockups/mockup-3.png",
+    "title": "Focal point: the outfall from offshore",
+    "tests": "Focal point: a low view from the surf across the jetties to the plant, with the discharge flow selected and its information panel open."
+  },
+  {
+    "id": 4,
+    "file": "mockups/mockup-4.png",
+    "title": "Scale: inside the reverse osmosis hall",
+    "tests": "Scale: a close-up with the roof lifted to show rows of membrane racks, the RO stage selected with its live numbers."
+  },
+  {
+    "id": 5,
+    "file": "mockups/mockup-5.png",
+    "title": "Split: 3D model beside the 2D map",
+    "tests": "Arrangement: the 3D model and the north-up map side by side, sharing one selection, with the legend folded to a chip."
+  },
+  {
+    "id": 6,
+    "file": "mockups/mockup-6.png",
+    "title": "Focal point: across the lagoon to the intake",
+    "tests": "Focal point: the tour's last view, low over Agua Hedionda Lagoon, intake screens in front and the plant beyond, in late-afternoon light."
+  },
+  {
+    "id": 7,
+    "file": "mockups/mockup-7.png",
+    "title": "Color balance: night, flows glowing",
+    "tests": "Color balance: a dark, desaturated model at night so the colored flow lines carry the picture, seen from the south-east."
+  },
+  {
+    "id": 8,
+    "file": "mockups/mockup-8.png",
+    "title": "Color balance: daylight, natural colors",
+    "tests": "Color balance: bright midday colors close to the aerial, thinner flow lines, and the legend folded, seen from the north-west."
+  },
+  {
+    "id": 9,
+    "file": "mockups/mockup-9.png",
+    "title": "Docked controls and a process flowchart",
+    "tests": "Arrangement: the simulation controls docked as a rail on the right, the legend moved left, and a flowchart of the seven stages under the pills."
+  }
+]

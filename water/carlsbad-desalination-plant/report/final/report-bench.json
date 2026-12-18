@@ -1,0 +1,27 @@
+{
+ "heapBeforeGcMB": 108.2,
+ "bench": {
+  "size": [
+   2560,
+   1440
+  ],
+  "timestampQueries": true,
+  "frameMs": {
+   "n": 1199,
+   "avg": 16.68,
+   "p99": 17.6,
+   "max": 17.7
+  },
+  "gpuMs": {
+   "n": 1200,
+   "avg": 3.06,
+   "p99": 5.77,
+   "max": 6.19
+  },
+  "framesOver16_7": 626,
+  "gpuFramesOver16_7": 0,
+  "heapMB": 39.6,
+  "wallS": 21.559
+ },
+ "console": []
+}

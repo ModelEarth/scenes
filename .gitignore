@@ -1,0 +1,38 @@
+# Earlier builds, moved here by the scene builder (project/builder) when a scene is generated again
+archive/
+
+# Build records that only mean something on the computer that ran the build
+build.jsonl
+build.log
+session.txt
+# Critic and test images: each round renders new ones; the critic text in report/*.md stays
+*/*/screenshots/
+*/*/report/**/*.png
+*/*/report/**/*.jpg
+*/*/report/**/*.webp
+
+.DS_Store
+.idea
+.env.local
+bin
+
+
+# Auth keys and secrets
+*.key
+*.pem
+env/*
+.env
+.env.*
+!.env.example
+*.env
+env
+.envrc
+
+# Local-only top-level folders
+/*t-m*/
+
+# Claude Code's local settings, launch configs and lock files
+.claude/
+
+# Packages a build installs for its tools
+node_modules/

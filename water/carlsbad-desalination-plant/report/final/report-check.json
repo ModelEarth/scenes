@@ -1,0 +1,17 @@
+{
+ "check": {
+  "arrowUpMoves": true,
+  "dTurns": true,
+  "digit3TopDown": true,
+  "vToggles": true,
+  "tStartsTour": true,
+  "escMenu": true,
+  "escCloses": true,
+  "dragLooks": true,
+  "selectApi": true,
+  "scenarioLowOver": true,
+  "map2d": true,
+  "sceneNav": true
+ },
+ "console": []
+}

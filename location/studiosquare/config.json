@@ -1,0 +1,133 @@
+{
+  "mode": "scene",
+  "theme": [
+    "cities",
+    "holidays"
+  ],
+  "location": "atlanta",
+  "locName": "",
+  "item": [],
+  "light": [
+    "night"
+  ],
+  "mist": false,
+  "season": [
+    "winter"
+  ],
+  "city": [
+    "solar",
+    "batteries",
+    "ev",
+    "greenroofs",
+    "bike",
+    "rain",
+    "lights"
+  ],
+  "holidayAll": true,
+  "holiday": [
+    "carol"
+  ],
+  "hajjYear": "other",
+  "pilgrimageYear": "",
+  "mockups": true,
+  "folder": "studiosquare",
+  "detail": "lean",
+  "art": "dust",
+  "treeHeight": 2.4,
+  "treeStyle": "victorian",
+  "unwrap": "all",
+  "treeLights": "warm",
+  "treeBots": true,
+  "kwDay": 7,
+  "kwSetting": "home",
+  "kwFeast": true,
+  "hkNight": 8,
+  "hkSelector": true,
+  "hkPress": true,
+  "forts": 4,
+  "energy": "lively",
+  "sled": true,
+  "nodes": 10,
+  "signal": "both",
+  "routeMap": true,
+  "hood": "brick",
+  "gWater": true,
+  "gBay": true,
+  "gHandles": true,
+  "gaLayout": "geo",
+  "ga": [],
+  "atl": [
+    "bridge",
+    "gt",
+    "skyline",
+    "traffic"
+  ],
+  "studioSquare": true,
+  "gaX": [
+    "amicalola"
+  ],
+  "gaFauna": "yes",
+  "gaMusic": true,
+  "globeWeather": "snow",
+  "globeEntry": "ripple",
+  "snowToggle": true,
+  "blur": true,
+  "snowDensity": 30,
+  "blurAmt": 40,
+  "globeTree": false,
+  "globeBase": "walnut",
+  "miniBuild": true,
+  "miniRatio": 10,
+  "miniSS": 2,
+  "bots": [
+    "caretakers"
+  ],
+  "botsAuto": true,
+  "finish": "ceramic",
+  "botScale": 100,
+  "botCount": 12,
+  "rings": true,
+  "mockFocus": "layout",
+  "mockCount": 4,
+  "mockSize": "480x270",
+  "mockStop": true,
+  "renderer": "webgpu",
+  "files": "one",
+  "extLibs": false,
+  "target": [
+    "win",
+    "maclinux"
+  ],
+  "sound": [
+    "ambience",
+    "music"
+  ],
+  "repeatPct": 30,
+  "origRounds": 6,
+  "spPoses": true,
+  "poses": 5,
+  "flySec": 20,
+  "spHalfRes": true,
+  "spPerfFinal": true,
+  "spEarly": true,
+  "spReuse": true,
+  "spOnlySel": true,
+  "spFastCritic": false,
+  "budget": 300,
+  "gpuMs": 11,
+  "ccOn": true,
+  "ccUrl": "http://localhost:8787",
+  "ccModel": "opus",
+  "ccPerm": "acceptEdits",
+  "fmt": "md",
+  "envCheck": true,
+  "inc": [
+    "scene",
+    "georgia",
+    "bots",
+    "light",
+    "mockups",
+    "tech",
+    "deliver"
+  ]
+}

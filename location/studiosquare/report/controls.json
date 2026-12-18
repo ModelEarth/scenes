@@ -1,0 +1,193 @@
+{
+  "when": "2026-12-17T00:54:59.476Z",
+  "passed": 37,
+  "total": 37,
+  "pageErrors": 0,
+  "checks": [
+    {
+      "control": "Start button closes the menu",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "1: viewpoint",
+      "pass": true,
+      "detail": "Across 5th Street"
+    },
+    {
+      "control": "2: viewpoint",
+      "pass": true,
+      "detail": "Into the afterglow"
+    },
+    {
+      "control": "3: viewpoint",
+      "pass": true,
+      "detail": "The great tree"
+    },
+    {
+      "control": "4: viewpoint",
+      "pass": true,
+      "detail": "Centergy One lobby"
+    },
+    {
+      "control": "5: viewpoint",
+      "pass": true,
+      "detail": "Christmas Present"
+    },
+    {
+      "control": "6: viewpoint",
+      "pass": true,
+      "detail": "Three Spirits from above"
+    },
+    {
+      "control": "Up arrow moves forward",
+      "pass": true,
+      "detail": "2.00 m"
+    },
+    {
+      "control": "Down arrow moves back",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Left arrow moves left",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Right arrow moves right",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "E moves up",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Q moves down",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Shift moves fast",
+      "pass": true,
+      "detail": "7.00 m vs 2.00 m"
+    },
+    {
+      "control": "Shared navigation (scene-nav.js)",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "D turns right in place",
+      "pass": true,
+      "detail": "yaw -0.12 → 0.38"
+    },
+    {
+      "control": "A turns left",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "W tilts up",
+      "pass": true,
+      "detail": "pitch -0.10 → 0.26"
+    },
+    {
+      "control": "S tilts down",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Shift turns faster",
+      "pass": true,
+      "detail": "1.00 rad in 0.5 s"
+    },
+    {
+      "control": "Z swaps them: the arrows turn and W A S D move",
+      "pass": true,
+      "detail": "kept: swap"
+    },
+    {
+      "control": "Z again swaps them back",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Z held swaps them only while held",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Mouse look",
+      "pass": true,
+      "detail": "drag (pointer lock refused by the automated browser), yaw -0.12 → 0.32"
+    },
+    {
+      "control": "T starts the tour",
+      "pass": true,
+      "detail": "tour 12.90 s"
+    },
+    {
+      "control": "T again stops it",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "M mutes",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "H shows stats",
+      "pass": true,
+      "detail": "60 fps · frame 16.67 ms · CPU 0.20 ms · GPU 2.41 ms"
+    },
+    {
+      "control": "H hides stats",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Esc opens the menu",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "In the menu, Left and Right step through its buttons",
+      "pass": true,
+      "detail": "start → tourB → start"
+    },
+    {
+      "control": "Esc again closes it",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "Touch: one finger looks",
+      "pass": true,
+      "detail": "yaw -0.12 → 0.30"
+    },
+    {
+      "control": "Touch: two fingers move",
+      "pass": true,
+      "detail": "3.20 m"
+    },
+    {
+      "control": "On-screen buttons shown on touch screens",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "control": "On-screen viewpoint buttons",
+      "pass": true,
+      "detail": "The great tree"
+    },
+    {
+      "control": "On-screen tour button",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

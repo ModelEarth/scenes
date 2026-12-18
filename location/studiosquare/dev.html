@@ -1,0 +1,1610 @@
+<!-- City Holiday Celebrations: Tech Square, Atlanta. Procedural WebGPU scene. Building footprints © OpenStreetMap contributors (ODbL). -->
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>City Holiday Celebrations: Tech Square</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--ink:#eef0f8;--dim:#aab0c8;--panel:rgba(12,14,26,.78);--line:rgba(255,255,255,.12);--gold:#f0b860}
+html,body{margin:0;height:100%;background:#05060c;color:var(--ink);font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;overflow:hidden;-webkit-user-select:none;user-select:none}
+[hidden]{display:none!important}
+canvas{display:block;width:100vw;height:100vh;touch-action:none;cursor:crosshair}
+#msg{position:fixed;inset:0;display:grid;place-items:center;padding:24px;text-align:center;font-size:16px;color:var(--ink);background:#05060c}
+#menu{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 32px);overflow:auto;box-sizing:border-box;padding:22px 24px;background:var(--panel);border:1px solid var(--line);border-radius:14px;backdrop-filter:blur(6px)}
+#menu h1{margin:0;font-size:22px;font-weight:650;letter-spacing:.01em}
+#menu p{margin:6px 0 14px;color:var(--dim)}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin:10px 0}
+button{font:inherit;color:var(--ink);background:rgba(255,255,255,.07);border:1px solid var(--line);border-radius:9px;padding:8px 13px;cursor:pointer}
+button:hover{background:rgba(255,255,255,.14)}
+button.main{background:var(--gold);color:#1a1206;border-color:transparent;font-weight:650;padding:9px 22px}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:3px 14px;margin-top:12px;color:var(--dim);font-size:13px}
+.keys b{color:var(--ink);font-weight:600}
+#hud{position:fixed;left:10px;top:10px;margin:0;padding:6px 10px;background:rgba(0,0,0,.55);border-radius:8px;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre;pointer-events:none}
+#tb{position:fixed;left:50%;bottom:max(12px,env(safe-area-inset-bottom));transform:translateX(-50%);display:none;gap:6px}
+#tb button{min-width:40px;min-height:40px;padding:6px 10px;background:rgba(10,12,22,.6)}
+@media (pointer:coarse){#tb{display:flex}}
+body:not(.ready) #menu .row,body:not(.ready) #menu .keys{opacity:.4;pointer-events:none}
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="msg" hidden></div>
+<pre id="hud" hidden></pre>
+<div id="menu">
+  <h1>City Holiday Celebrations</h1>
+  <p>Tech Square on 5th Street, Midtown Atlanta, on a snowy winter night: A Christmas Carol as a festival of lights, kept by animal bots.</p>
+  <div class="row"><button id="start" class="main">Start</button><button id="tourB">Tour (T)</button><button id="soundB">Sound: on</button><button id="statsB">Stats: off</button></div>
+  <div class="row"><button data-pose="1">1 Across 5th</button><button data-pose="2">2 Afterglow</button><button data-pose="3">3 Great tree</button><button data-pose="4">4 Lobby</button><button data-pose="5">5 Christmas Present</button><button data-pose="6">6 Three Spirits</button></div>
+  <div class="keys"><b>W A S D</b><span>Move (Shift for fast), Q / E down and up</span><b>Mouse</b><span>Look (click the view to capture the pointer)</span><b>1 to 6</b><span>Viewpoints</span><b>T</b><span>Guided tour, 20 seconds</span><b>M · H · Esc</b><span>Mute · stats · this menu</span><b>Touch</b><span>One finger looks, two fingers move</span></div>
+</div>
+<div id="tb"><button data-pose="1">1</button><button data-pose="2">2</button><button data-pose="3">3</button><button data-pose="4">4</button><button data-pose="5">5</button><button data-pose="6">6</button><button id="tbT">T</button><button id="tbM">☰</button></div>
+<script>(()=>{// ---- 10-gpu.js ----
+// WebGPU renderer for City Holiday Celebrations.
+// Instanced boxes, cylinders and spheres (each with taper and tilt), procedural facades and
+// materials, a static light grid plus a few moving lights, glass, blue-hour sky with stars,
+// per-channel haze, additive glow sprites and snow, and a dual-filter bloom chain.
+// Instance layout (16 floats): pos.xyz yaw | size.xyz taper | rgb mat | emissive seed height w
+// mat + 50 marks an indoor surface (no frost, warm ambient). w is the facade floor offset for
+// buildings (mats 1 and 2), and otherwise a tilt about the part's local X axis.
+const UDECL = `struct U{vp:mat4x4f,cam:vec4f,sun:vec4f,fog:vec4f,sunc:vec4f,top:vec4f,hor:vec4f,moon:vec4f,zone:vec4f,gr:vec4f,r0:vec4f,r1:vec4f,r2:vec4f,grid:vec4f,nd:vec4f,D:array<vec4f,32>}
+@group(0)@binding(0) var<uniform> u:U;`;
+const WCOMMON = UDECL + `
+fn h2(p:vec2f)->f32{return fract(sin(dot(p,vec2f(127.1,311.7)))*43758.5453);}
+fn n2(p:vec2f)->f32{let i=floor(p);let f=fract(p);let w=f*f*(3.-2.*f);return mix(mix(h2(i),h2(i+vec2f(1,0)),w.x),mix(h2(i+vec2f(0,1)),h2(i+vec2f(1,1)),w.x),w.y);}
+fn skyc(d:vec3f)->vec3f{
+ let h=max(d.y,0.);
+ var c=mix(u.hor.rgb,u.top.rgb,pow(h,.42));
+ let s=max(dot(d,u.sun.xyz),0.);let lo=exp(-h*4.);
+ let lo2=exp(-h*2.5);c+=u.sunc.rgb*(pow(s,8.)*.45*lo2*vec3f(1.,.62,.28)+pow(s,30.)*.7*lo*vec3f(1.,.5,.2)+pow(s,36.)*.5*lo*vec3f(.42,.62,1.)+pow(s,260.)*2.2*vec3f(.6,.78,1.)*lo+smoothstep(.99955,.9998,s)*vec3f(1.,.72,.45)*2.5+pow(s,600.)*1.5*vec3f(.7,.85,1.));
+ return c;
+}
+fn zone(p:vec3f)->f32{return u.zone.y*smoothstep(u.zone.x+40.,u.zone.x-25.,p.x)*exp(-max(p.y,0.)/18.);}
+fn pastz(p:vec3f)->f32{return smoothstep(-22.,-45.,p.x)*smoothstep(-130.,-80.,p.x)*exp(-max(p.y,0.)/22.)*.012;}
+fn fogz(c:vec3f,p:vec3f,zk:f32)->vec3f{
+ let v=p-u.cam.xyz;let d=length(v);let dir=v/max(d,1e-3);
+ let den=u.fog.w*d*(.5+.5*exp(-max(p.y,0.)*.04));let zd=zone(p)*min(d/40.,1.)*zk;let pd=pastz(p)*min(d,60.)*zk;
+ let T=exp(-den*vec3f(1.15,1.,.85)-zd*vec3f(.9,1.,1.12)-pd);
+ let s=max(dot(dir,u.sun.xyz),0.);
+ var fc=u.fog.rgb+u.sunc.rgb*pow(s,24.)*.25*vec3f(1.,.68,.34);
+ fc=mix(fc,vec3f(.24,.26,.31),pd/(den+pd+zd+1e-4));fc=mix(fc,vec3f(.05,.05,.11),zd/(den+zd+pd+1e-4));
+ return c*T+fc*(1.-T);
+}
+fn fogit(c:vec3f,p:vec3f)->vec3f{return fogz(c,p,1.);}`;
+const WSCENE = WCOMMON + `
+@group(0)@binding(1) var<storage,read> L:array<vec4f>;
+@group(0)@binding(2) var<storage,read> G:array<u32>;
+struct VO{@builtin(position) p:vec4f,@location(0) wp:vec3f,@location(1) n:vec3f,@location(2) col:vec4f,@location(3) e:vec4f,@location(4) ly:f32,@location(5) lo:vec3f}
+@vertex fn vs(@location(0) a:vec4f,@location(1) b:vec4f,@location(2) c:vec4f,@location(3) e:vec4f,@location(4) q0:vec3f,@location(5) n0:vec3f)->VO{
+ var q=q0;let t=1.-b.w*q.y;q.x*=t;q.z*=t;
+ var s=q*b.xyz;var nn=n0/b.xyz;
+ if(b.w!=0.&&abs(n0.y)<.9){let hn=normalize(n0.xz/b.xz);nn=vec3f(hn.x,b.w*.5*b.x/b.y,hn.y);}
+ let m=c.w%50.;let bld=m>.5&&m<2.5;
+ var lyo=0.;var tl=e.w;if(bld){lyo=e.w;tl=0.;}
+ if(tl!=0.){let ct=cos(tl);let st=sin(tl);s=vec3f(s.x,s.y*ct-s.z*st,s.y*st+s.z*ct);nn=vec3f(nn.x,nn.y*ct-nn.z*st,nn.y*st+nn.z*ct);}
+ let cr=cos(a.w);let sr=sin(a.w);
+ let w=a.xyz+vec3f(s.x*cr+s.z*sr,s.y,-s.x*sr+s.z*cr);
+ var o:VO;o.p=u.vp*vec4f(w,1.);o.wp=w;o.n=vec3f(nn.x*cr+nn.z*sr,nn.y,-nn.x*sr+nn.z*cr);o.col=c;o.e=e;o.ly=q.y*b.y+lyo;o.lo=q*b.xyz;return o;
+}
+struct LS{d:vec3f,s:vec3f}
+fn pl(A:vec4f,B:vec4f,p:vec3f,n:vec3f,V:vec3f,sh:f32,o:ptr<function,LS>){
+ let l=A.xyz-p;let d2=dot(l,l);let r2=A.w*A.w;if(d2>r2){return;}
+ let f=1.-d2/r2;let at=B.w*f*f/(1.+d2);let ld=l*inverseSqrt(d2);let nd=dot(n,ld);
+ (*o).d+=B.rgb*at*(max(nd,0.)*.88+.12);
+ if(sh>0.&&nd>0.){let h=normalize(ld+V);(*o).s+=B.rgb*at*pow(max(dot(n,h),0.),sh)*(sh+8.)*.04;}
+}
+fn lights(p:vec3f,n:vec3f,V:vec3f,sh:f32)->LS{
+ var o:LS;o.d=vec3f(0);o.s=vec3f(0);
+ let g=u.grid;let cx=i32(floor((p.x-g.x)/g.z));let cz=i32(floor((p.z-g.y)/g.z));
+ if(cx>=0&&cz>=0&&cx<i32(g.w)&&cz<i32(u.nd.y)){let base=u32(cz*i32(g.w)+cx)*24u;let cnt=G[base];
+  for(var k=1u;k<=cnt;k++){let j=G[base+k]*2u;pl(L[j],L[j+1u],p,n,V,sh,&o);}}
+ for(var k=0;k<i32(u.nd.x);k++){pl(u.D[k*2],u.D[k*2+1],p,n,V,sh,&o);}
+ return o;
+}
+fn facade(i:VO,n:vec3f,V:vec3f,m:f32,al:ptr<function,vec3f>)->vec3f{
+ var em=vec3f(0);
+ let a=select(i.wp.x,i.wp.z,abs(n.x)>.5);let gl=m<1.5;
+ let sv=fract(i.e.y*.618);let sw=fract(i.e.y*.37);let cw=select(2.9+sv*1.3,2.6+sv*1.,gl);let fh=3.6+sw*.9;
+ let fu=fract(a/cw);let cell=vec2f(floor(a/cw),floor(i.ly/fh));let fv=fract(i.ly/fh);
+ if(i.ly<4.6){
+  if(fu>.05&&fu<.95&&i.ly>.5&&i.ly<3.6){let r=h2(cell+i.e.y);
+   em=mix(vec3f(1.,.55,.25),vec3f(1.,.78,.5),r)*(.3+.4*r)*(.6+.4*smoothstep(.5,3.2,i.ly))*u.gr.w;if(fract(fu*2.)<.04){em*=.15;}*al=vec3f(.02);}
+ } else {
+  let wx=select(.22+.14*sw,.07+.06*sv,gl);let wy=select(.22+.1*sv,.12+.06*sw,gl);
+  if(!gl&&fu>wx-.045&&fu<1.045-wx&&i.ly<i.e.z-1.&&((fv>wy-.07&&fv<wy)||(fv>.9&&fv<.97))){*al=vec3f(.52,.48,.43);}
+  if(fu>wx&&fu<1.-wx&&fv>wy&&fv<.9&&i.ly<i.e.z-1.){
+   let r=h2(cell+i.e.y*7.);*al=vec3f(.03,.035,.05);let rec=select(1.,.35,fv>.86||fu<wx+.035);
+   em=skyc(reflect(-V,n))*select(.08,.3,gl);
+   if(r>u.zone.w){var wc=mix(vec3f(1.,.48,.18),vec3f(1.,.76,.5),fract(r*31.));if(fract(r*53.)>.9){wc=vec3f(.72,.8,1.);}
+    var b=(.08+.42*fract(r*13.))*u.gr.w*select(1.,.7,gl)*(.5+.65*smoothstep(wy,.9,fv));
+    if(fract(r*7.)>.55&&abs(fu-.5)>.42-wx){b*=.35;wc*=vec3f(1.,.55,.45);}
+    if(fract(r*5.)>.7&&fv<wy+.15&&abs(fu-.38-.24*fract(r*3.))<.07){b*=.1;}
+    if(fv>.9-fract(r*17.)*.45){b*=.3;}if(gl&&fv<wy+.2){b*=.45;}
+    em+=wc*b*rec;}
+   if(gl&&(abs(fu-.5)<.012||abs(fv-.4)<.014)){em*=.08;*al=vec3f(.05,.055,.06);}
+   if(!gl&&fract(r*29.)>.88&&abs(fu-.5)<.035&&fv>.3&&fv<.4){em+=vec3f(1.,.68,.3)*(1.6+.4*sin(u.cam.w*7.+r*40.));}
+  }
+ }
+ return em;
+}
+@fragment fn fs(i:VO,@builtin(front_facing) ff:bool)->@location(0) vec4f{
+ var n=normalize(i.n);if(!ff){n=-n;}
+ let V=normalize(u.cam.xyz-i.wp);
+ let mi=i.col.w;let indoor=mi>=49.5;let m=mi%50.;
+ var al=i.col.rgb;var em=al*i.e.x;var sh=0.;var ks=0.;var fro=1.;
+ if(m>3.5&&m<4.5){return vec4f(fogit(em,i.wp),1.);}
+ if(m>10.5&&m<11.5){let q=vec2f(i.wp.z+i.wp.x,i.wp.y)*.12;let t=u.cam.w*.04;
+  var c=mix(vec3f(.04,.08,.3),vec3f(1.,.55,.25),smoothstep(.1,1.,i.ly*.2+n2(q*2.+vec2f(t,0.))*.5-.2));
+  c+=vec3f(.9,.95,1.)*step(.995,h2(floor(q*90.)))*step(2.4,i.ly);return vec4f(fogit(c*1.3,i.wp),1.);}
+ if(m>.5&&m<2.5&&abs(n.y)<.5){em+=facade(i,n,V,m,&al);fro=0.;}
+ if(m>2.5&&m<3.5){al*=.9+.1*n2(i.wp.xz*.4);if(h2(floor(i.wp.xz*26.))>.996){em+=vec3f(.7,.8,1.)*(.4+.4*sin(u.cam.w*2.+i.wp.x*9.));}}
+ if(m>4.5&&m<5.5){sh=28.;ks=.55;al*=.75+.5*n2(i.wp.xz*vec2f(.3,1.5));let tz=abs(fract((i.wp.z+(n2(i.wp.xz*vec2f(.05,.2))-.5)*1.2)/1.75)-.5);let cu=smoothstep(4.,6.5,abs(i.wp.z-36.4));let sl=clamp(smoothstep(.4,.85,n2(i.wp.xz*vec2f(.15,.5))*.55+smoothstep(.05,.25,tz)*.35+n2(i.wp.xz*1.7)*.2)*.6+cu*.7,0.,1.)*u.zone.z;let bk=step(.1,al.g-al.r);al=mix(al,vec3f(.56,.58,.64),sl*.8*(1.-bk*.75));ks*=1.-sl*.6;fro=0.;}
+ if(m>18.5&&m<19.5){sh=90.;ks=.9;fro=.4;}
+ if(m>6.5&&m<7.5){sh=40.;ks=.45;em+=al*.04;fro=.2;}
+ if(m>7.5&&m<8.5){sh=40.;ks=1.2;fro=.4;}
+ if(m>8.5&&m<9.5){fro=.7;let s=floor(i.wp.x*5.+select(0.,.5,abs(n.y)<.5));al*=.75+.4*h2(vec2f(s,floor(i.wp.z*.6+h2(vec2f(s,1.))*3.)));sh=30.;ks=.12;}
+ if(m>9.5&&m<10.5){let rw=floor(i.wp.z/.32);let q=vec2f(i.wp.x/.42+fract(rw*.5)*.5+h2(vec2f(rw,3.))*.3,i.wp.z/.32);let f=fract(q);let cl=floor(q);
+  let j=min(min(f.x,1.-f.x)*.42,min(f.y,1.-f.y)*.32);al=vec3f(.33,.31,.33)*(.75+.5*h2(cl));
+  if(j<.03){al*=.9;} sh=20.;ks=.15;fro=.7+.3*n2(i.wp.xz*.35);}
+ if(m>11.5&&m<12.5){let g=fract(i.lo.xz*5.);if(min(g.x,g.y)<.3){al=vec3f(.015);}else{al=vec3f(.09,.075,.06);}fro=.6;}
+ if(m>12.5&&m<13.5){sh=36.;ks=.55;al*=.88+.12*h2(vec2f(floor(i.ly*60.),0.));fro=0.;}
+ if(m>13.5&&m<14.5){sh=50.;ks=.5;n=normalize(n+vec3f(sin(i.wp.x*3.+u.cam.w*1.7),0.,cos(i.wp.z*2.6+u.cam.w*1.3))*.05);
+  let g=fract(i.lo.xz*vec2f(2.2,3.));if(min(g.x,g.y)<.05){al*=2.;}fro=.3;}
+ if(m>19.5&&m<20.5){sh=18.;ks=.22;fro=.1;n=normalize(n+vec3f(n2(i.wp.xz*9.+i.wp.y*5.)-.5,0.,n2(i.wp.zx*8.-i.wp.y*4.)-.5)*.07);
+  let g=fract((i.wp.xz+i.wp.y*.7)*vec2f(5.5));if(min(g.x,g.y)<.04){al*=1.3;}else{al*=.94+.12*h2(floor((i.wp.xz+i.wp.y*.7)*5.5));}
+  em+=vec3f(.16,.2,.3)*pow(1.-max(dot(n,V),0.),2.5)*.55;}
+ if(m>14.5&&m<15.5){n=normalize(vec3f(sin(i.wp.x*7.+u.cam.w*2.)*.06+sin(i.wp.z*13.-u.cam.w*3.)*.04,1.,cos(i.wp.x*11.-u.cam.w*2.5)*.05));
+  sh=300.;ks=1.4;al=vec3f(.004,.007,.01);em+=skyc(reflect(-V,n))*.35;fro=0.;}
+ if(m>15.5&&m<16.5){sh=90.;ks=.7;fro=0.;}
+ if(m>17.5&&m<18.5){al*=.65+.6*n2(i.lo.xz*4.+i.lo.y*3.);let fy=i.lo.y/max(i.e.z,.01);let nz=n2(i.wp.xz*3.+i.wp.y*2.)*.12;fro=select(.9*smoothstep(.3,.1,fy+nz),.8*smoothstep(.78,.95,fy+nz),i.e.y>.5);}
+ if(m>16.5&&m<17.5){sh=70.;ks=.35;let tp=smoothstep(.05,0.,abs(n2(i.wp.xz*.06)-.5))+smoothstep(.04,0.,abs(n2(i.wp.zx*.09+7.)-.5))*.7;fro=select((.5+.35*n2(i.wp.xz*.3))*(1.-min(tp,1.)*.55*(.7+.3*h2(floor(i.wp.xz*3.)))),.35,indoor);if(indoor){ks=.9;sh=160.;}let c=fract(i.wp.xz*.5);if(min(c.x,c.y)<.012){al*=.85;}}
+ if(indoor){fro=0.;}
+ al=mix(al,vec3f(.8,.84,.93),smoothstep(.55,.9,n.y)*u.zone.z*fro);
+ var li=u.top.rgb*(.6+.4*n.y)*select(1.,.3,indoor)+select(vec3f(0),vec3f(.05,.032,.018)*u.gr.w,indoor);
+ if(!indoor){li+=u.moon.w*vec3f(.5,.6,1.)*max(dot(n,u.moon.xyz),0.)+u.sunc.rgb*max(dot(n,u.sun.xyz),0.)*.25;}
+ let ls=lights(i.wp,n,V,sh);li+=ls.d;
+ var sp=ls.s*ks;if(m>7.5&&m<8.5){sp*=al*2.5;}
+ if(ks>0.){let f=pow(1.-max(dot(n,V),0.),4.);em+=skyc(reflect(-V,n))*ks*(.04+f*.45)*select(1.,.15,indoor);}
+ return vec4f(fogit(al*li+em+sp,i.wp),1.);
+}
+@fragment fn fglass(i:VO,@builtin(front_facing) ff:bool)->@location(0) vec4f{
+ var n=normalize(i.n);if(!ff){n=-n;}let V=normalize(u.cam.xyz-i.wp);
+ let f=.05+.55*pow(1.-abs(dot(n,V)),5.);
+ let ls=lights(i.wp,n,V,250.);
+ let c=skyc(reflect(-V,n))*.5*f+ls.s*.6+i.col.rgb*.015;
+ let a=clamp(f*.7+i.e.x,0.,1.);
+ return vec4f(fogit(c/max(a,.01),i.wp)*a,a);
+}
+@vertex fn vsky(@builtin(vertex_index) vi:u32)->@builtin(position) vec4f{let x=f32(vi&1u)*4.-1.;let y=f32(vi>>1u)*4.-1.;return vec4f(x,y,1.,1.);}
+@fragment fn fsky(@builtin(position) p:vec4f)->@location(0) vec4f{
+ let uv=vec2f(p.x/u.r0.w*2.-1.,1.-p.y/u.r1.w*2.);
+ let d=normalize(u.r2.xyz+uv.x*u.r0.xyz+uv.y*u.r1.xyz);
+ var c=skyc(d);
+ let az=atan2(d.x,d.z);let g=floor(vec2f(az*260.,d.y*400.));
+ let st=h2(g);if(st>.9972&&d.y>.05){c+=vec3f(.8,.86,1.)*(st-.9972)*300.*u.top.w*smoothstep(.05,.35,d.y)*(.7+.3*sin(u.cam.w*3.+st*500.));}
+ let md=max(dot(d,u.moon.xyz),0.);c+=vec3f(.85,.88,.95)*(smoothstep(.99975,.9999,md)*1.4+pow(md,200.)*.05)*u.moon.w*4.;
+ return vec4f(fogz(c,u.cam.xyz+d*900.,.1),1.);
+}
+struct SO{@builtin(position) p:vec4f,@location(0) uv:vec2f,@location(1) c:vec4f}
+@vertex fn vspr(@builtin(vertex_index) vi:u32,@location(0) a:vec4f,@location(1) b:vec4f)->SO{
+ let Q=array<vec2f,6>(vec2f(-1,-1),vec2f(1,-1),vec2f(1,1),vec2f(-1,-1),vec2f(1,1),vec2f(-1,1));let q=Q[vi];
+ var p=a.xyz;let t=u.cam.w;var sz=a.w;var col=b.rgb;let k=b.w;
+ if(k>.5&&k<1.5){let B=vec3f(60.,30.,60.);let c=u.cam.xyz;
+  p=(fract(a.xyz+vec3f(sin(t*.4+a.y*40.)*.012,-t*.022*(1.+a.x*.6),cos(t*.3+a.z*30.)*.012)-c/B)-.5)*B+c;}
+ if(k>2.5){let ph=fract(t*select(.05,.5,k>3.5)+a.x*.37+a.z*.11);p+=vec3f(ph*ph*2.,ph*select(10.,1.2,k>3.5),-ph*1.5);sz*=1.+ph*3.;col*=(1.-ph)*smoothstep(0.,.1,ph);}
+ let r=normalize(u.r0.xyz);let up=normalize(u.r1.xyz);
+ let w=p+(r*q.x+up*q.y)*sz;
+ var o:SO;o.p=u.vp*vec4f(w,1.);o.uv=q;
+ let d=length(p-u.cam.xyz);let T=exp(-u.fog.w*d*vec3f(1.3,1.,.72)-zone(p)*min(d/40.,1.));
+ var c=col*T;if(k>.5&&k<1.5){c=col*(.3+.7*T)*smoothstep(3.,7.,d)*(1.-u.nd.z);}
+ if(k>1.5&&k<2.5){c*=.78+.22*sin(t*11.+a.x*3.1+a.z*1.7)*sin(t*7.3+a.y*5.);}
+ o.c=vec4f(c,k);return o;
+}
+@fragment fn fspr(i:SO)->@location(0) vec4f{
+ let r=dot(i.uv,i.uv);var a=exp(-r*5.)+exp(-r*40.)*1.5;
+ if(i.c.w>.5&&i.c.w<1.5){let q=i.uv*vec2f(1.,.6);a=exp(-dot(q,q)*4.5)*.95;}
+ if(i.c.w>2.5){a=exp(-r*2.5)*.5;}
+ return vec4f(i.c.rgb*a,0.);
+}`;
+const WPOST = UDECL + `
+@group(0)@binding(1) var tA:texture_2d<f32>;
+@group(0)@binding(2) var sm:sampler;
+@group(0)@binding(3) var tB:texture_2d<f32>;
+struct PO{@builtin(position) p:vec4f,@location(0) uv:vec2f}
+@vertex fn vq(@builtin(vertex_index) vi:u32)->PO{let x=f32(vi&1u)*4.-1.;let y=f32(vi>>1u)*4.-1.;var o:PO;o.p=vec4f(x,y,0.,1.);o.uv=vec2f(x*.5+.5,.5-y*.5);return o;}
+fn S(uv:vec2f)->vec3f{return textureSample(tA,sm,uv).rgb;}
+@fragment fn fd0(i:PO)->@location(0) vec4f{let t=1./vec2f(textureDimensions(tA));
+ var c=(S(i.uv+t*vec2f(-1,-1))+S(i.uv+t*vec2f(1,-1))+S(i.uv+t*vec2f(-1,1))+S(i.uv+t*vec2f(1,1)))*.25;
+ c=min(c,vec3f(30.));let l=max(max(c.r,c.g),c.b);c*=max(l-.55,0.)/max(l,1e-4);return vec4f(c,1.);}
+@fragment fn fd(i:PO)->@location(0) vec4f{let t=.5/vec2f(textureDimensions(tA));
+ let c=S(i.uv)*4.+S(i.uv+t*vec2f(-1,-1))+S(i.uv+t*vec2f(1,-1))+S(i.uv+t*vec2f(-1,1))+S(i.uv+t*vec2f(1,1));return vec4f(c/8.,1.);}
+@fragment fn fu(i:PO)->@location(0) vec4f{let t=.5/vec2f(textureDimensions(tA));
+ var c=S(i.uv+t*vec2f(-2,0))+S(i.uv+t*vec2f(2,0))+S(i.uv+t*vec2f(0,-2))+S(i.uv+t*vec2f(0,2));
+ c+=(S(i.uv+t*vec2f(-1,-1))+S(i.uv+t*vec2f(1,-1))+S(i.uv+t*vec2f(-1,1))+S(i.uv+t*vec2f(1,1)))*2.;return vec4f(c/12.,1.);}
+@fragment fn fp(i:PO)->@location(0) vec4f{
+ var c=textureLoad(tA,vec2i(i.p.xy),0).rgb;let b=textureSample(tB,sm,i.uv).rgb;
+ c=(c+b*.3)*u.sunc.w;
+ let l=dot(c,vec3f(.3,.59,.11));c=mix(c,l*u.gr.rgb*2.4,clamp(1.-l*5.,0.,1.)*.4);
+ c=(c*(2.51*c+.03))/(c*(2.43*c+.59)+.14);
+ let q=i.uv-.5;c*=1.-dot(q,q)*.65;
+ c=pow(clamp(c,vec3f(0),vec3f(1)),vec3f(1./2.2));
+ c+=(fract(sin(dot(i.p.xy,vec2f(12.9898,78.233)))*43758.5453)-.5)/255.;
+ return vec4f(c,1.);
+}`;
+
+// --- geometry: unit box, cylinder and sphere, y from 0 to 1, outward counter-clockwise triangles ---
+function makeGeometry() {
+  const v = [];
+  const tri = (a, b, c, na, nb, nc) => {
+    const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], wx = c[0] - a[0], wy = c[1] - a[1], wz = c[2] - a[2];
+    const cx = uy * wz - uz * wy, cy = uz * wx - ux * wz, cz = ux * wy - uy * wx;
+    if (cx * (na[0] + nb[0] + nc[0]) + cy * (na[1] + nb[1] + nc[1]) + cz * (na[2] + nb[2] + nc[2]) < 0) { const t = b; b = c; c = t; const tn = nb; nb = nc; nc = tn; }
+    v.push(...a, ...na, ...b, ...nb, ...c, ...nc);
+  };
+  const quad = (a, b, c, d, na, nb, nc, nd) => { tri(a, b, c, na, nb, nc); tri(a, c, d, na, nc, nd); };
+  const counts = [];
+  // box
+  let s = v.length;
+  const F = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+  for (const n of F) {
+    const u = n[1] ? [1, 0, 0] : n[0] ? [0, 0, 1] : [1, 0, 0], w = [n[1] * u[2] - n[2] * u[1], n[2] * u[0] - n[0] * u[2], n[0] * u[1] - n[1] * u[0]];
+    const P = (a, b) => [n[0] * .5 + u[0] * a + w[0] * b, .5 + n[1] * .5 + u[1] * a + w[1] * b, n[2] * .5 + u[2] * a + w[2] * b];
+    quad(P(-.5, -.5), P(.5, -.5), P(.5, .5), P(-.5, .5), n, n, n, n);
+  }
+  counts.push((v.length - s) / 6);
+  // cylinder
+  s = v.length; const N = 20;
+  for (let k = 0; k < N; k++) {
+    const a0 = k / N * 6.2832, a1 = (k + 1) / N * 6.2832, c0 = Math.cos(a0), s0 = Math.sin(a0), c1 = Math.cos(a1), s1 = Math.sin(a1);
+    quad([c0 * .5, 0, s0 * .5], [c1 * .5, 0, s1 * .5], [c1 * .5, 1, s1 * .5], [c0 * .5, 1, s0 * .5], [c0, 0, s0], [c1, 0, s1], [c1, 0, s1], [c0, 0, s0]);
+    tri([0, 1, 0], [c0 * .5, 1, s0 * .5], [c1 * .5, 1, s1 * .5], [0, 1, 0], [0, 1, 0], [0, 1, 0]);
+    tri([0, 0, 0], [c0 * .5, 0, s0 * .5], [c1 * .5, 0, s1 * .5], [0, -1, 0], [0, -1, 0], [0, -1, 0]);
+  }
+  counts.push((v.length - s) / 6);
+  // sphere
+  s = v.length; const A = 18, B = 11;
+  const sp = (i, j) => { const th = j / B * Math.PI, ph = i / A * 6.2832; const n = [Math.sin(th) * Math.cos(ph), -Math.cos(th), Math.sin(th) * Math.sin(ph)]; return [n, [n[0] * .5, n[1] * .5 + .5, n[2] * .5]]; };
+  for (let i = 0; i < A; i++) for (let j = 0; j < B; j++) {
+    const [n0, p0] = sp(i, j), [n1, p1] = sp(i + 1, j), [n2, p2] = sp(i + 1, j + 1), [n3, p3] = sp(i, j + 1);
+    if (j > 0) tri(p0, p1, p2, n0, n1, n2);
+    if (j < B - 1) tri(p0, p2, p3, n0, n2, n3);
+  }
+  counts.push((v.length - s) / 6);
+  return { data: new Float32Array(v), counts, first: [0, counts[0], counts[0] + counts[1]] };
+}
+
+// --- renderer ---
+const GRID = { x0: -112, z0: -76, cell: 4, nx: 56, nz: 40, cap: 24 };
+async function makeRenderer(canvas, msg) {
+  const fail = t => { if (msg) { msg.textContent = t; msg.hidden = false; } return null; };
+  if (!navigator.gpu) return fail('This scene needs WebGPU, which this browser does not offer. Please open it in a current version of Chrome or Edge.');
+  let ad; try { ad = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' }); } catch (e) { ad = null; }
+  if (!ad) return fail('WebGPU is turned on, but no graphics adapter is available. Please check that hardware acceleration is enabled.');
+  const ts = ad.features.has('timestamp-query');
+  const dev = await ad.requestDevice({ requiredFeatures: ts ? ['timestamp-query'] : [] });
+  dev.lost.then(i => fail('The graphics device was lost (' + i.message + '). Please reload the page.'));
+  const ctx = canvas.getContext('webgpu'), fmt = navigator.gpu.getPreferredCanvasFormat();
+  ctx.configure({ device: dev, format: fmt, alphaMode: 'opaque' });
+  const mS = dev.createShaderModule({ code: WSCENE }), mP = dev.createShaderModule({ code: WPOST });
+  for (const m of [mS, mP]) m.getCompilationInfo().then(ci => ci.messages.forEach(x => x.type === 'error' && console.error('WGSL ' + x.lineNum + ':' + x.linePos + ' ' + x.message)));
+  const UB = new Float32Array(72 + 128), ub = dev.createBuffer({ size: UB.byteLength, usage: 72 });
+  const LCAP = 640, LB = new Float32Array(LCAP * 8), lb = dev.createBuffer({ size: LB.byteLength, usage: 136 /*STORAGE|COPY_DST*/ });
+  const GA = new Uint32Array(GRID.nx * GRID.nz * GRID.cap), gb = dev.createBuffer({ size: GA.byteLength, usage: 136 });
+  const geo = makeGeometry(), gbuf = dev.createBuffer({ size: geo.data.byteLength, usage: 40 }); dev.queue.writeBuffer(gbuf, 0, geo.data);
+  const HDR = 'rgba16float', SC = 4;
+  const bgl = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 2, buffer: { type: 'read-only-storage' } }, { binding: 2, visibility: 2, buffer: { type: 'read-only-storage' } }] });
+  const bglP = dev.createBindGroupLayout({ entries: [{ binding: 0, visibility: 3, buffer: {} }, { binding: 1, visibility: 2, texture: {} }, { binding: 2, visibility: 2, sampler: {} }, { binding: 3, visibility: 2, texture: {} }] });
+  const lay = dev.createPipelineLayout({ bindGroupLayouts: [bgl] }), layP = dev.createPipelineLayout({ bindGroupLayouts: [bglP] });
+  const ms = { count: SC }, ds = (w, c) => ({ format: 'depth24plus', depthWriteEnabled: w, depthCompare: c });
+  const inst = n => ({ arrayStride: n * 16, stepMode: 'instance', attributes: [...Array(n)].map((_, i) => ({ shaderLocation: i, offset: i * 16, format: 'float32x4' })) });
+  const vgeo = { arrayStride: 24, attributes: [{ shaderLocation: 4, offset: 0, format: 'float32x3' }, { shaderLocation: 5, offset: 12, format: 'float32x3' }] };
+  const blendAdd = { color: { srcFactor: 'one', dstFactor: 'one' }, alpha: { srcFactor: 'one', dstFactor: 'one' } };
+  const blendPre = { color: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' }, alpha: { srcFactor: 'one', dstFactor: 'one-minus-src-alpha' } };
+  const P = (o) => dev.createRenderPipeline(o);
+  const pScene = P({ layout: lay, vertex: { module: mS, entryPoint: 'vs', buffers: [inst(4), vgeo] }, fragment: { module: mS, entryPoint: 'fs', targets: [{ format: HDR }] }, primitive: { cullMode: 'none' }, depthStencil: ds(true, 'less'), multisample: ms });
+  const pGlass = P({ layout: lay, vertex: { module: mS, entryPoint: 'vs', buffers: [inst(4), vgeo] }, fragment: { module: mS, entryPoint: 'fglass', targets: [{ format: HDR, blend: blendPre }] }, primitive: { cullMode: 'none' }, depthStencil: ds(false, 'less'), multisample: ms });
+  const pSky = P({ layout: lay, vertex: { module: mS, entryPoint: 'vsky' }, fragment: { module: mS, entryPoint: 'fsky', targets: [{ format: HDR }] }, depthStencil: ds(false, 'less-equal'), multisample: ms });
+  const pSpr = P({ layout: lay, vertex: { module: mS, entryPoint: 'vspr', buffers: [inst(2)] }, fragment: { module: mS, entryPoint: 'fspr', targets: [{ format: HDR, blend: blendAdd }] }, depthStencil: ds(false, 'less'), multisample: ms });
+  const pq = (e, f, blend) => P({ layout: layP, vertex: { module: mP, entryPoint: 'vq' }, fragment: { module: mP, entryPoint: e, targets: [{ format: f, blend }] } });
+  const pD0 = pq('fd0', HDR), pD = pq('fd', HDR), pU = pq('fu', HDR, blendAdd), pPost = pq('fp', fmt);
+  const smp = dev.createSampler({ magFilter: 'linear', minFilter: 'linear', addressModeU: 'clamp-to-edge', addressModeV: 'clamp-to-edge' });
+  const bg = dev.createBindGroup({ layout: bgl, entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: { buffer: lb } }, { binding: 2, resource: { buffer: gb } }] });
+  let qs, qr, qst = [], gpuMs = 0, wantGpu = false, onGpu = null;
+  if (ts) { qs = dev.createQuerySet({ type: 'timestamp', count: 2 }); qr = dev.createBuffer({ size: 16, usage: 0x200 | 4 /*QUERY_RESOLVE|COPY_SRC*/ }); for (let i = 0; i < 3; i++) qst.push({ b: dev.createBuffer({ size: 16, usage: 1 | 8 /*MAP_READ|COPY_DST*/ }), busy: false }); }
+  // static scene buffers
+  let sBuf, sRange = [0, 0, 0, 0, 0, 0], gBuf, gRange = [0, 0, 0, 0, 0, 0], sprB, nSpr = 0, nL = 0;
+  const DCAP = [2600, 2600, 2600], dBuf = dev.createBuffer({ size: (DCAP[0] + DCAP[1] + DCAP[2]) * 64, usage: 40 });
+  const SDCAP = 2400, dSpr = dev.createBuffer({ size: SDCAP * 32, usage: 40 });
+  const mk = a => { const b = dev.createBuffer({ size: Math.max(64, a.byteLength), usage: 40 }); dev.queue.writeBuffer(b, 0, a); return b; };
+  const pack = shapes => { const n = shapes.reduce((s, a) => s + a.length, 0), f = new Float32Array(Math.max(16, n)), r = []; let o = 0; shapes.forEach(a => { f.set(a, o); r.push(o / 16, a.length / 16); o += a.length; }); return [f, r]; };
+  function setStatic(S) {
+    let f; [f, sRange] = pack(S.shapes); sBuf = mk(f);
+    [f, gRange] = pack(S.glass); gBuf = mk(f);
+    sprB = mk(S.sprites); nSpr = S.sprites.length / 8;
+    nL = Math.min(LCAP, S.lights.length / 8); LB.set(S.lights.subarray(0, nL * 8));
+    // light grid: each cell lists the lights whose radius reaches it
+    GA.fill(0);
+    for (let i = 0; i < nL; i++) {
+      const x = LB[i * 8], z = LB[i * 8 + 2], r = LB[i * 8 + 3];
+      const c0 = Math.max(0, Math.floor((x - r - GRID.x0) / GRID.cell)), c1 = Math.min(GRID.nx - 1, Math.floor((x + r - GRID.x0) / GRID.cell));
+      const r0 = Math.max(0, Math.floor((z - r - GRID.z0) / GRID.cell)), r1 = Math.min(GRID.nz - 1, Math.floor((z + r - GRID.z0) / GRID.cell));
+      for (let cz = r0; cz <= r1; cz++) for (let cx = c0; cx <= c1; cx++) {
+        const px = Math.max(GRID.x0 + cx * GRID.cell, Math.min(x, GRID.x0 + (cx + 1) * GRID.cell)), pz = Math.max(GRID.z0 + cz * GRID.cell, Math.min(z, GRID.z0 + (cz + 1) * GRID.cell));
+        if ((px - x) ** 2 + (pz - z) ** 2 > r * r) continue;
+        const b = (cz * GRID.nx + cx) * GRID.cap; if (GA[b] < GRID.cap - 1) GA[b + 1 + GA[b]++] = i;
+      }
+    }
+    dev.queue.writeBuffer(gb, 0, GA); dev.queue.writeBuffer(lb, 0, LB);
+    return LB.subarray(0, nL * 8);
+  }
+  let W = 0, H = 0, msT, dT, rT, bl = [], bgPost, bgB = [];
+  const passScene = { colorAttachments: [{ view: null, resolveTarget: null, loadOp: 'clear', storeOp: 'discard', clearValue: [0, 0, 0, 1] }], depthStencilAttachment: { view: null, depthLoadOp: 'clear', depthStoreOp: 'discard', depthClearValue: 1 } };
+  const passPost = { colorAttachments: [{ view: null, loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] };
+  if (ts) { passScene.timestampWrites = { querySet: qs, beginningOfPassWriteIndex: 0 }; passPost.timestampWrites = { querySet: qs, endOfPassWriteIndex: 1 }; }
+  let passB = [];
+  function size(w, h) {
+    w = Math.max(64, w | 0); h = Math.max(64, h | 0); if (w === W && h === H) return; W = canvas.width = w; H = canvas.height = h;
+    [msT, dT, rT, ...bl].forEach(t => t && t.destroy());
+    msT = dev.createTexture({ size: [w, h], format: HDR, sampleCount: SC, usage: 16 });
+    dT = dev.createTexture({ size: [w, h], format: 'depth24plus', sampleCount: SC, usage: 16 });
+    rT = dev.createTexture({ size: [w, h], format: HDR, usage: 20 });
+    bl = []; for (let k = 1; k <= 5; k++) bl.push(dev.createTexture({ size: [Math.max(1, w >> k), Math.max(1, h >> k)], format: HDR, usage: 20 }));
+    const bgOf = (a, b) => dev.createBindGroup({ layout: bglP, entries: [{ binding: 0, resource: { buffer: ub } }, { binding: 1, resource: a.createView() }, { binding: 2, resource: smp }, { binding: 3, resource: b.createView() }] });
+    passScene.colorAttachments[0].view = msT.createView(); passScene.colorAttachments[0].resolveTarget = rT.createView(); passScene.depthStencilAttachment.view = dT.createView();
+    // downs: rT->b1 (threshold), b1->b2 ... b4->b5; ups: b5->b4 ... b2->b1 (additive)
+    passB = []; const src = [rT, ...bl];
+    for (let k = 0; k < 5; k++) passB.push({ p: k ? pD : pD0, bg: bgOf(src[k], src[k]), d: { colorAttachments: [{ view: bl[k].createView(), loadOp: 'clear', storeOp: 'store', clearValue: [0, 0, 0, 1] }] } });
+    for (let k = 4; k >= 1; k--) passB.push({ p: pU, bg: bgOf(bl[k], bl[k]), d: { colorAttachments: [{ view: bl[k - 1].createView(), loadOp: 'load', storeOp: 'store' }] } });
+    bgPost = bgOf(rT, bl[0]);
+  }
+  const vp = new Float32Array(16);
+  const put = (o, v) => { UB[o] = v[0]; UB[o + 1] = v[1]; UB[o + 2] = v[2]; UB[o + 3] = v[3]; };
+  let draws = 0;
+  // F: per-frame data { db: Float32Array (dynamic instances, three regions), dn: [boxes, cylinders, spheres], ds: Float32Array sprites, dsn, dl: Float32Array dynamic lights, dln, lights: modulated static lights }
+  function render(cam, env, t, F) {
+    const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw), cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
+    const fx = sy * cp, fy = sp, fz = -cy * cp, rx = cy, ry = 0, rz = sy, ux = -sy * sp, uy = cp, uz = cy * sp;
+    const ty = Math.tan((cam.fov || 1) / 2), tx = ty * W / H, n = .12, fa = 3000;
+    const ex = cam.x, ey = cam.y, ez = cam.z;
+    const A = 1 / tx, Bq = 1 / ty, C = fa / (n - fa), D = n * fa / (n - fa);
+    const dr = -(rx * ex + ry * ey + rz * ez), du = -(ux * ex + uy * ey + uz * ez), df = -(fx * ex + fy * ey + fz * ez);
+    // view matrix columns: (r.x,u.x,-f.x,0) (r.y,u.y,-f.y,0) (r.z,u.z,-f.z,0) (dr,du,-df,1)
+    vp[0] = A * rx; vp[1] = Bq * ux; vp[2] = -C * fx; vp[3] = fx; vp[4] = A * ry; vp[5] = Bq * uy; vp[6] = -C * fy; vp[7] = fy;
+    vp[8] = A * rz; vp[9] = Bq * uz; vp[10] = -C * fz; vp[11] = fz; vp[12] = A * dr; vp[13] = Bq * du; vp[14] = -C * df + D; vp[15] = df;
+    UB.set(vp, 0); UB[16] = ex; UB[17] = ey; UB[18] = ez; UB[19] = t;
+    UB[20] = env.sun[0]; UB[21] = env.sun[1]; UB[22] = env.sun[2];
+    put(24, env.fog); put(28, env.sunc); put(32, env.top); put(36, env.hor); put(40, env.moon); put(44, env.zone); put(48, env.gr);
+    UB[52] = rx * tx; UB[53] = ry * tx; UB[54] = rz * tx; UB[55] = W; UB[56] = ux * ty; UB[57] = uy * ty; UB[58] = uz * ty; UB[59] = H; UB[60] = fx; UB[61] = fy; UB[62] = fz;
+    UB[64] = GRID.x0; UB[65] = GRID.z0; UB[66] = GRID.cell; UB[67] = GRID.nx; UB[68] = Math.min(16, F.dln); UB[69] = GRID.nz; UB[70] = env.indoor || 0;
+    for (let i = 0, nl = Math.min(16, F.dln) * 8; i < nl; i++) UB[72 + i] = F.dl[i];
+    dev.queue.writeBuffer(ub, 0, UB);
+    dev.queue.writeBuffer(lb, 0, F.lights);
+    let off = 0; for (let k = 0; k < 3; k++) { const c = Math.min(F.dn[k], DCAP[k]); if (c) dev.queue.writeBuffer(dBuf, off * 64, F.db, off * 16, c * 16); off += DCAP[k]; }
+    const dsn = Math.min(F.dsn, SDCAP); if (dsn) dev.queue.writeBuffer(dSpr, 0, F.ds, 0, dsn * 8);
+    const ce = dev.createCommandEncoder(); draws = 0;
+    const p = ce.beginRenderPass(passScene);
+    p.setBindGroup(0, bg);
+    p.setPipeline(pScene); p.setVertexBuffer(1, gbuf);
+    p.setVertexBuffer(0, sBuf); for (let k = 0; k < 3; k++) if (sRange[k * 2 + 1]) { p.draw(geo.counts[k], sRange[k * 2 + 1], geo.first[k], sRange[k * 2]); draws++; }
+    p.setVertexBuffer(0, dBuf); off = 0; for (let k = 0; k < 3; k++) { const c = Math.min(F.dn[k], DCAP[k]); if (c) { p.draw(geo.counts[k], c, geo.first[k], off); draws++; } off += DCAP[k]; }
+    p.setPipeline(pSky); p.draw(3); draws++;
+    p.setPipeline(pGlass); p.setVertexBuffer(0, gBuf); for (let k = 0; k < 3; k++) if (gRange[k * 2 + 1]) { p.draw(geo.counts[k], gRange[k * 2 + 1], geo.first[k], gRange[k * 2]); draws++; }
+    p.setPipeline(pSpr); p.setVertexBuffer(0, sprB); p.draw(6, nSpr); draws++;
+    if (dsn) { p.setVertexBuffer(0, dSpr); p.draw(6, dsn); draws++; }
+    p.end();
+    for (const b of passB) { const q = ce.beginRenderPass(b.d); q.setPipeline(b.p); q.setBindGroup(0, b.bg); q.draw(3); q.end(); draws++; }
+    passPost.colorAttachments[0].view = ctx.getCurrentTexture().createView();
+    const q = ce.beginRenderPass(passPost); q.setPipeline(pPost); q.setBindGroup(0, bgPost); q.draw(3); q.end(); draws++;
+    let st = null;
+    if (ts && wantGpu) { for (let i = 0; i < qst.length && !st; i++) if (!qst[i].busy) st = qst[i]; if (st) { ce.resolveQuerySet(qs, 0, 2, qr, 0); ce.copyBufferToBuffer(qr, 0, st.b, 0, 16); } }
+    SUB[0] = ce.finish(); dev.queue.submit(SUB);
+    if (st) { st.busy = true; st.b.mapAsync(1).then(() => { const a = new BigUint64Array(st.b.getMappedRange()); const d = Number(a[1] - a[0]) / 1e6; st.b.unmap(); st.busy = false; if (d > 0 && d < 1000) { gpuMs = d; if (onGpu) onGpu(d); } }).catch(() => { st.busy = false; }); }
+  }
+  const SUB = [null];
+  return {
+    dev, size, setStatic, render, ts, DCAP, SDCAP,
+    get gpuMs() { return gpuMs; }, get draws() { return draws; }, get W() { return W; }, get H() { return H; },
+    set wantGpu(v) { wantGpu = v; }, set onGpu(f) { onGpu = f; },
+  };
+}
+
+// ---- 20-kit.js ----
+// Emitters shared by the static scene and the per-frame bots. Every part goes into the current
+// sink (static arrays at load, the dynamic buffer each frame), so the same rig code serves both.
+const PI = Math.PI, TAU = PI * 2, sin = Math.sin, cos = Math.cos, abs = Math.abs, min = Math.min, max = Math.max, hypot = (a, b, c = 0) => Math.sqrt(a * a + b * b + c * c), atan2 = Math.atan2, floor = Math.floor, sqrt = Math.sqrt;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v, mix = (a, b, t) => a + (b - a) * t, smooth = (a, b, v) => { const t = clamp((v - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+let RS = 1; const rnd = () => ((RS = (RS * 16807) % 2147483647) - 1) / 2147483646, seed = s => { RS = Math.abs(s | 0) % 2147483646 || 1; };
+// palette: the shared bot finish (ceramic, wood, brass), the city and the holiday
+const SD2 = [-1, 1];
+const C = {
+  shell: [.93, .92, .9], shellW: [.96, .95, .93], wood: [.46, .28, .15], woodD: [.26, .15, .08], brass: [.78, .58, .28], silver: [.72, .74, .77], alu: [.62, .64, .67],
+  eye: [.02, .025, .03], white: [1, 1, 1], snow: [.78, .8, .87], ice: [.6, .86, .82], water: [.02, .03, .04],
+  brick: [.4, .19, .12], brickL: [.5, .27, .17], glassB: [.09, .12, .17], conc: [.46, .45, .46], pave: [.47, .46, .47], stone: [.52, .5, .5], granite: [.36, .35, .37],
+  road: [.07, .07, .085], bike: [.1, .33, .17], green: [.05, .15, .08], fir: [.04, .14, .08], firL: [.07, .19, .1], bark: [.15, .1, .07], soil: [.1, .07, .05],
+  iron: [.03, .03, .035], metal: [.24, .25, .27], dark: [.04, .04, .05],
+  red: [.5, .04, .04], redB: [.75, .08, .06], gold: [.85, .62, .22], cream: [.85, .8, .7], plaster: [.62, .55, .46], plasterC: [.55, .56, .6], walnut: [.3, .18, .1],
+  warm: [1, .62, .3], warm2: [1, .74, .46], candle: [1, .66, .28], silverL: [.78, .84, 1], futureL: [.42, .48, .62], gold2: [1, .8, .4],
+  green1: [.18, .95, .38], amber: [1, .62, .18], led: [1, .86, .7], cool: [.7, .8, 1],
+  tarp: [.1, .14, .27], car1: [.42, .08, .07], car2: [.2, .22, .25], car3: [.6, .6, .62], car4: [.1, .14, .3],
+};
+// a sink holds three instance arrays (box, cylinder, sphere); dynamic sinks share one buffer in three regions
+const sink = (caps, shared) => {
+  if (shared) { const f = new Float32Array((caps[0] + caps[1] + caps[2]) * 16); return { f: [f, f, f], o: [0, caps[0], caps[0] + caps[1]], cap: caps, n: [0, 0, 0] }; }
+  return { f: caps.map(c => new Float32Array(c * 16)), o: [0, 0, 0], cap: caps, n: [0, 0, 0] };
+};
+let SK = null, GL = null;
+function E(k, x, y, z, yaw, sx, sy, sz, tap, c, mat, em, sd, hh, w) {
+  const s = SK, i = s.n[k]; if (i >= s.cap[k]) return; s.n[k] = i + 1;
+  const f = s.f[k], o = (s.o[k] + i) * 16;
+  f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = yaw; f[o + 4] = sx; f[o + 5] = sy; f[o + 6] = sz; f[o + 7] = tap;
+  f[o + 8] = c[0]; f[o + 9] = c[1]; f[o + 10] = c[2]; f[o + 11] = mat; f[o + 12] = em; f[o + 13] = sd; f[o + 14] = hh; f[o + 15] = w;
+}
+// box: base at y, size sx/sy/sz; cyl: base at y, radius r, height h; sph: centre at y, diameters
+const box = (x, y, z, sx, sy, sz, c, mat = 0, yaw = 0, tap = 0, em = 0, tilt = 0) => E(0, x, y, z, yaw, sx, sy, sz, tap, c, mat, em, 0, sy, tilt);
+const cyl = (x, y, z, r, h, c, mat = 0, tap = 0, em = 0, tilt = 0, yaw = 0) => E(1, x, y, z, yaw, r * 2, h, r * 2, tap, c, mat, em, 0, h, tilt);
+const cylE = (x, y, z, rx, h, rz, c, mat = 0, yaw = 0, tap = 0, em = 0, tilt = 0) => E(1, x, y, z, yaw, rx * 2, h, rz * 2, tap, c, mat, em, 0, h, tilt);
+const sph = (x, y, z, sx, sy, sz, c, mat = 0, yaw = 0, em = 0, tilt = 0) => E(2, x, y - sy * .5, z, yaw, sx, sy, sz, 0, c, mat, em, 0, sy, tilt);
+// glass panes go to their own static sink (drawn in the transparent pass)
+const glass = (x, y, z, sx, sy, sz, a = .06, yaw = 0, k = 0, tap = 0) => { const s = SK; SK = GL; E(k, x, y, z, yaw, sx, sy, sz, tap, C.glassB, 6, a, 0, sy, 0); SK = s; };
+// sprites: x y z size r g b kind (0 glow, 1 snow, 2 flicker, 3 smoke, 4 steam)
+let SP = null;
+const spr = (x, y, z, s, c, k = 0, i = 1) => { const a = SP; if (a.n * 8 >= a.f.length) return; const o = a.n++ * 8, f = a.f; f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = s; f[o + 4] = c[0] * i; f[o + 5] = c[1] * i; f[o + 6] = c[2] * i; f[o + 7] = k; };
+// static lights: x y z radius r g b intensity, plus a kind (0 steady, 1 gas flame, 2 smart LED, 3 candle)
+const LT = { f: new Float32Array(640 * 8), k: new Uint8Array(640), n: 0 };
+const light = (x, y, z, r, c, i, kind = 0) => { if (LT.n >= 640) return; const o = LT.n * 8; LT.f.set([x, y, z, r, c[0], c[1], c[2], i], o); LT.k[LT.n++] = kind; };
+// a local frame for multi-part props and bots: forward is local +X, yaw turns it
+const F = { x: 0, y: 0, z: 0, r: 0, c: 1, s: 0 };
+const frame = (x, y, z, r) => { F.x = x; F.y = y; F.z = z; F.r = r; F.c = cos(r); F.s = sin(r); };
+const fx = (lx, lz) => F.x + lx * F.c + lz * F.s, fz = (lx, lz) => F.z - lx * F.s + lz * F.c;
+const lbox = (lx, ly, lz, sx, sy, sz, c, mat = 0, dy = 0, tap = 0, em = 0, tilt = 0) => box(fx(lx, lz), F.y + ly, fz(lx, lz), sx, sy, sz, c, mat, F.r + dy, tap, em, tilt);
+const lcyl = (lx, ly, lz, rx, h, rz, c, mat = 0, dy = 0, tap = 0, em = 0, tilt = 0) => cylE(fx(lx, lz), F.y + ly, fz(lx, lz), rx, h, rz, c, mat, F.r + dy, tap, em, tilt);
+const lsph = (lx, ly, lz, sx, sy, sz, c, mat = 0, dy = 0, em = 0, tilt = 0) => sph(fx(lx, lz), F.y + ly, fz(lx, lz), sx, sy, sz, c, mat, F.r + dy, em, tilt);
+const lspr = (lx, ly, lz, s, c, k = 0, i = 1) => spr(fx(lx, lz), F.y + ly, fz(lx, lz), s, c, k, i);
+// a limb leaning forward (+X) by angle a: tilt about local X after turning a quarter
+const lfwd = (lx, ly, lz, r, h, c, a, mat = 0, tap = 0, side = 0) => lcyl(lx, ly, lz, r, h, r, c, mat, PI / 2 + side, tap, 0, a);
+// the tip of such a limb
+const tipX = (lx, h, a) => lx + sin(a) * h, tipY = (ly, h, a) => ly + cos(a) * h;
+// smooth path through points, sampled every step metres
+function trail(pts, step) {
+  const out = [];
+  for (let i = 0; i < pts.length - 1; i++) {
+    const p0 = pts[max(0, i - 1)], p1 = pts[i], p2 = pts[i + 1], p3 = pts[min(pts.length - 1, i + 2)];
+    const n = max(1, Math.ceil(hypot(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let k = 0; k < n; k++) {
+      const t = k / n, t2 = t * t, t3 = t2 * t, cr = (a, b, c, d) => .5 * (2 * b + (-a + c) * t + (2 * a - 5 * b + 4 * c - d) * t2 + (-a + 3 * b - 3 * c + d) * t3);
+      out.push([cr(p0[0], p1[0], p2[0], p3[0]), cr(p0[1], p1[1], p2[1], p3[1])]);
+    }
+  }
+  out.push(pts[pts.length - 1]);
+  return out;
+}
+// a polyline with arc length, for bots and the tour
+function route(pts, step = 1) {
+  const p = trail(pts, step), x = new Float32Array(p.length), z = new Float32Array(p.length), s = new Float32Array(p.length);
+  for (let i = 0; i < p.length; i++) { x[i] = p[i][0]; z[i] = p[i][1]; s[i] = i ? s[i - 1] + hypot(x[i] - x[i - 1], z[i] - z[i - 1]) : 0; }
+  return { x, z, s, len: s[p.length - 1] };
+}
+const RP = { x: 0, z: 0, dx: 1, dz: 0 };
+function along(R, d) {
+  d = clamp(d, 0, R.len); let lo = 0, hi = R.s.length - 1;
+  while (hi - lo > 1) { const m = (lo + hi) >> 1; if (R.s[m] <= d) lo = m; else hi = m; }
+  const seg = R.s[hi] - R.s[lo] || 1, t = (d - R.s[lo]) / seg;
+  RP.x = R.x[lo] + (R.x[hi] - R.x[lo]) * t; RP.z = R.z[lo] + (R.z[hi] - R.z[lo]) * t;
+  const dx = R.x[hi] - R.x[lo], dz = R.z[hi] - R.z[lo], l = hypot(dx, dz) || 1; RP.dx = dx / l; RP.dz = dz / l;
+  return RP;
+}
+
+// ---- 30-bots.js ----
+// Animal bots in the Heritage Grove finish: softly glossy white ceramic (mat 7), warm wood panels and
+// trim, small brushed brass details (mat 8), big eyes and a thin status ring (green active, amber charging).
+// Each rig draws itself in the current local frame; the same rigs fill the static scene (bots resting at
+// their chargers) and the dynamic buffer each frame (bots at work).
+// constant tables used every frame (no per-frame allocation)
+const LEG0 = [[.42, .17, 0], [.42, -.17, PI], [-.42, .17, PI], [-.42, -.17, 0]], LEG1 = [[.3, .12, 0], [.3, -.12, PI], [-.28, .12, PI], [-.28, -.12, 0]], LEG2 = [[.55, .3, 0], [.55, -.3, PI], [-.55, .3, PI], [-.55, -.3, 0]], LEG3 = [[.42, .18, 0], [.42, -.18, PI], [-.42, .18, PI], [-.42, -.18, 0]], LEG4 = [[.42, .42], [-.42, .42], [.42, -.52], [-.42, -.52]], LEG5 = [[.35, .32], [.35, -.32], [-.35, .32], [-.35, -.32]], MIST0 = [.55, .56, .6], MIST1 = [.7, .75, .8], MIST2 = [.6, .62, .7], MIST3 = [.75, .85, .9];
+const STEEL = [.3, .31, .34];
+const CER = 7, BR = 8; let BY = 0, RING_ON = 1;
+// a rod between two world points
+function rod(x0, y0, z0, x1, y1, z1, r, c, mat = 0, tap = 0) {
+  const dx = x1 - x0, dy = y1 - y0, dz = z1 - z0, l = hypot(dx, dy, dz) || 1e-3;
+  E(1, x0, y0, z0, atan2(dx, dz), r * 2, l, r * 2, tap, c, mat, 0, 0, l, Math.acos(clamp(dy / l, -1, 1)));
+}
+const lrod = (ax, ay, az, bx, by, bz, r, c, mat = 0, tap = 0) => rod(fx(ax, az), F.y + ay, fz(ax, az), fx(bx, bz), F.y + by, fz(bx, bz), r, c, mat, tap);
+function eyes(lx, ly, lz, sep, s, lid = 0) {
+  for (const k of SD2) {
+    lsph(lx, ly, lz + k * sep, s * .8, s, s, C.eye, CER);
+    lsph(lx + s * .3, ly + s * .22, lz + k * sep - s * .12, s * .28, s * .28, s * .28, C.white, 4, 0, 3);
+    if (lid > 0) lsph(lx + s * .05, ly + s * (.55 - lid * .5), lz + k * sep, s * .95, s * .7, s * 1.1, C.shell, CER);
+  }
+}
+const ring = (ly, rx, rz, on = RING_ON) => lcyl(0, ly, 0, rx * 1.03, .052, rz * 1.03, on ? C.green1 : C.amber, 4, 0, 0, on ? 2 : 2.2);
+const ringGlow = (ly, on = RING_ON) => lspr(0, ly, 0, .5, on ? C.green1 : C.amber, 0, .14);
+// a battery pack, 5 in x 42 in x 19 in (0.127 x 1.067 x 0.483 m), brushed aluminium, recessed handles, charge bar
+function battery(lx, ly, lz, dy, charge = 1, along = 0) {
+  const sx = along ? .483 : 1.067, sz = along ? 1.067 : .483;
+  lbox(lx, ly, lz, sx, .127, sz, C.alu, 13, dy);
+  for (const k of SD2) { const ox = along ? 0 : k * .515, oz = along ? k * .515 : 0; lbox(lx + ox, ly + .035, lz + oz, along ? .2 : .04, .05, along ? .04 : .2, C.dark, 0, dy); }
+  const c = charge > .5 ? C.green1 : charge > .2 ? C.amber : C.redB;
+  lbox(lx, ly + .127, lz, along ? .04 : .28 * max(.25, charge), .008, along ? .28 * max(.25, charge) : .04, c, 4, dy, 0, 3);
+}
+// ---------------- rigs ----------------
+const R = {
+  reindeer(x, z, r, t, v, lit = 1) {
+    frame(x, BY, z, r); const ph = t * 5.5;
+    for (const [lx, lz, o] of LEG0) lfwd(lx, 1, lz, .05, 1, C.wood, PI + sin(ph + o) * .3 * v, 0, .2);
+    lsph(0, 1.18, 0, 1.3, .7, .6, C.shell, CER); lsph(-.05, 1.33, 0, .78, .34, .63, C.wood, CER);
+    lfwd(.48, 1.22, 0, .11, .72, C.shell, .42, CER, .1);
+    const hy = 1.92 + sin(t * 1.3) * .03 * (1 - v);
+    lsph(.86, hy, 0, .5, .34, .3, C.shell, CER); lsph(1.1, hy - .06, 0, .24, .18, .2, C.shellW, CER); lsph(1.22, hy - .04, 0, .07, .07, .07, C.brass, BR);
+    eyes(.97, hy + .05, 0, .11, .11);
+    lsph(.74, hy + .12, .17, .1, .16, .05, C.wood, CER, 0, 0, .6); lsph(.74, hy + .12, -.17, .1, .16, .05, C.wood, CER, 0, 0, -.6);
+    lcyl(.58, 1.48, 0, .15, .12, .15, C.redB, 0, 0, 0, 0, .42); lbox(.62, 1.2, .14, .06, .3, .1, C.redB, 0, 0, 0, 0, .3);
+    for (const k of SD2) {
+      lcyl(.8, hy + .1, k * .1, .025, .55, .025, C.brass, BR, 0, .2, 0, k * .38);
+      const ax = .8, ay = hy + .1 + cos(.38) * .55, az = k * (.1 + sin(.38) * .55);
+      lfwd(.8, hy + .3, k * .2, .018, .28, C.brass, .8, BR);
+      lcyl(ax, ay - .04, az, .012, .06, .012, C.brass, BR);
+      lbox(ax, ay, az, .12, .16, .12, C.warm, 4, 0, -.15, 3.5 * lit);
+      lspr(ax, ay + .08, az, .45, C.warm, 2, 1.4 * lit);
+    }
+    lsph(-.66, 1.32, 0, .14, .14, .14, C.shellW, CER);
+    ring(1.18, .66, .31); ringGlow(1.2);
+  },
+  penguin(x, z, r, t, v, parcel = 0) {
+    frame(x, BY, z, r); const roll = sin(t * 7) * .1 * v, flap = sin(t * 9) * .3 * v;
+    for (const k of SD2) lbox(.08, 0, k * .1, .16, .04, .1, C.brass, BR);
+    lsph(0, .46, 0, .46, .78, .44, C.shell, CER, 0, 0, roll); lsph(-.07, .5, 0, .4, .74, .42, C.wood, CER, 0, 0, roll);
+    lsph(.02, .96, 0, .34, .32, .33, C.shell, CER); lfwd(.15, .95, 0, .04, .16, C.brass, PI / 2, BR, 1);
+    eyes(.13, 1, 0, .08, .085);
+    for (const k of SD2) lsph(-.02, .62, k * .23, .14, .38, .06, C.wood, CER, 0, 0, k * (.15 + flap));
+    lcyl(.02, .76, 0, .18, .07, .18, C.redB, 0, 0, 0, 0, roll);
+    if (parcel) { const pc = parcel > 1 ? C.fir : C.redB; lbox(.24, .45, 0, .28, .22, .28, pc); lbox(.24, .45, 0, .29, .225, .05, C.gold, BR); lbox(.24, .45, 0, .05, .225, .29, C.gold, BR); }
+    ring(.47, .24, .23); ringGlow(.5);
+  },
+  fox(x, z, r, t, v, tailDir = 0, tail = 1, tailUp = .75) {
+    frame(x, BY, z, r); const ph = t * 7;
+    for (const [lx, lz, o] of LEG1) lfwd(lx, .42, lz, .035, .42, C.wood, PI + sin(ph + o) * .35 * v);
+    lsph(0, .52, 0, .82, .36, .32, C.shell, CER); lsph(-.02, .62, 0, .55, .16, .3, C.wood, CER);
+    lsph(.5, .72, 0, .3, .26, .26, C.shell, CER); lfwd(.6, .68, 0, .06, .2, C.shellW, PI / 2 + .15, CER, .8);
+    eyes(.6, .76, 0, .07, .075);
+    for (const k of SD2) lcyl(.48, .82, k * .07, .05, .16, .04, C.wood, CER, 0, 1, 0, k * .25);
+    lsph(-.42, .58, 0, .3, .16, .16, C.wood, CER);
+    const tx = -.5, ty = .6;
+    // telescoping tail: three nested segments, aimed toward tailDir (local angle), extended by tail
+    const L = .5 + 2.4 * tail, dyw = tailDir; const dx = cos(dyw) * sin(tailUp), dz = -sin(dyw) * sin(tailUp), dyy = cos(tailUp);
+    for (let s = 0; s < 3; s++) { const a = s / 3 * L, b = (s + 1) / 3 * L + .05; lrod(tx + dx * a, ty + dyy * a, dz * a, tx + dx * b, ty + dyy * b, dz * b, .05 - s * .012, s ? C.brass : C.wood, s ? BR : CER); }
+    const ex = tx + dx * L, ey = ty + dyy * L, ez = dz * L;
+    lsph(ex, ey - .08, ez, .16, .16, .16, C.redB, BR, 0, .5); lspr(ex, ey - .08, ez, .3, C.redB, 0, .6);
+    ring(.52, .42, .17); ringGlow(.55);
+  },
+  owlDrone(x, y, z, r, t, star = 0) {
+    frame(x, y, z, r); const f = sin(t * 18) * .5;
+    lsph(0, 0, 0, .46, .52, .44, C.shellW, CER); lsph(-.06, .02, 0, .36, .4, .42, C.wood, CER);
+    for (const k of SD2) lsph(-.05, .05, k * .3, .3, .07, .42, C.shellW, CER, 0, 0, k * f);
+    eyes(.17, .1, 0, .09, .1); lfwd(.21, .02, 0, .025, .06, C.brass, PI / 2 + .4, BR, 1);
+    for (const k of SD2) lspr(.24, .1, k * .09, .14, C.gold2, 0, 1.2);
+    lcyl(0, -.28, 0, .06, .1, .06, C.brass, BR);
+    if (star) lspr(0, -.4, 0, .5, C.gold2, 2, 1);
+    ring(-.02, .24, .23); ringGlow(0);
+  },
+  bear(x, z, r, t, v) {
+    frame(x, BY, z, r); const ph = t * 4.2;
+    for (const [lx, lz, o] of LEG2) { // jointed legs: wood thigh, brass knee, ceramic shin with a brass cuff, broad paw
+      const sw = sin(ph + o) * .25 * v, a1 = PI + sw, kx = tipX(lx, .42, a1), ky = tipY(.82, .42, a1), a2 = PI - sw * .7 - (lx > 0 ? .08 : -.08), sl = (ky - .08) / -cos(a2);
+      lfwd(lx, .82, lz, .17, .42, C.wood, a1, CER, .2); lsph(kx, ky, lz, .2, .2, .2, C.brass, BR);
+      lfwd(kx, ky, lz, .13, sl, C.shell, a2, CER, -.15); const px = tipX(kx, sl, a2);
+      lcyl(px, .09, lz, .145, .05, .145, C.brass, BR); lsph(px + .05, .07, lz, .3, .14, .24, C.shellW, CER);
+    }
+    lsph(0, .85, 0, 1.75, .98, 1, C.shell, CER); lsph(-.1, 1.05, 0, 1.0, .5, .9, C.wood, CER);
+    lsph(1, 1.0, 0, .55, .46, .46, C.shell, CER); lsph(1.26, .94, 0, .26, .22, .26, C.shellW, CER); lsph(1.38, .96, 0, .08, .06, .08, C.eye, CER);
+    eyes(1.18, 1.1, 0, .13, .1);
+    for (const k of SD2) lsph(.92, 1.26, k * .17, .12, .12, .07, C.wood, CER);
+    lcyl(.55, .85, 0, .04, .7, .53, C.brass, BR, 0, 0, 0, PI / 2);
+    lcyl(.62, .72, 0, .38, .12, .38, C.redB, 0, 0, 0, 0, .9);
+    for (const k of SD2) lrod(-.7, .75, k * .35, -1.6, .35, k * .4, .025, C.brass, BR);
+    // the sled
+    for (const k of SD2) { lbox(-2.45, .03, k * .42, 1.9, .07, .07, C.brass, BR); lsph(-1.55, .1, k * .42, .14, .14, .07, C.brass, BR); }
+    lbox(-2.45, .12, 0, 1.6, .28, .92, C.wood); lbox(-2.45, .4, .46, 1.6, .1, .04, C.woodD); lbox(-2.45, .4, -.46, 1.6, .1, .04, C.woodD);
+    lbox(-2.7, .4, .18, .42, .34, .38, C.redB); lbox(-2.7, .4, .18, .43, .345, .06, C.gold, BR);
+    lbox(-2.2, .4, -.2, .36, .28, .34, C.fir); lbox(-2.2, .4, -.2, .06, .285, .35, C.gold, BR);
+    lbox(-2.5, .68, -.05, .3, .24, .3, C.cream); lbox(-2.5, .68, -.05, .31, .245, .05, C.redB);
+    if (((t * .7) % 1) < .5) lspr(1.48, .98, 0, .18, MIST0, 4, .5);
+    ring(.85, .88, .51); ringGlow(.88);
+  },
+  heron(x, z, r, t, v) {
+    frame(x, BY, z, r); const st = sin(t * 2.2) * v;
+    for (const k of SD2) { const lift = max(0, st * k) * .15; lcyl(0, lift, k * .12, .035, .58, .035, C.brass, BR); lsph(0, lift + .58, k * .12, .09, .09, .09, C.brass, BR); lcyl(0, lift + .58, k * .12, .05, .6 - lift * .2, .05, C.wood, CER, 0, .3); for (let j = -1; j <= 1; j++) lbox(.08, lift, k * .12 + j * .05, .3, .03, .05, C.brass, BR, j * .45); lsph(0, lift + .03, k * .12, .1, .08, .1, C.brass, BR); }
+    lsph(0, 1.28, 0, .72, .42, .36, C.shell, CER, 0, 0, 0); lsph(-.2, 1.32, 0, .45, .28, .34, C.wood, CER);
+    const b = sin(t * .9) * .15;
+    lfwd(.26, 1.36, 0, .05, .5, C.shell, .25, CER);
+    const nx = tipX(.26, .5, .25), ny = tipY(1.36, .5, .25);
+    lfwd(nx, ny, 0, .045, .42, C.shell, -.35 + b, CER);
+    const hx = tipX(nx, .42, -.35 + b), hy = tipY(ny, .42, -.35 + b);
+    lsph(hx + .04, hy + .02, 0, .26, .17, .16, C.shell, CER); eyes(hx + .09, hy + .06, 0, .06, .055);
+    lfwd(hx + .14, hy, 0, .022, .34, C.brass, PI / 2 + .6, BR, .9);
+    const mx = hx + .14 + sin(PI / 2 + .6) * .34, my = hy + cos(PI / 2 + .6) * .34;
+    for (let i = 0; i < 3; i++) { const p = ((t * .8 + i / 3) % 1); lspr(mx + p * .4, my - p * .5, 0, .12 + p * .25, MIST1, 0, .25 * (1 - p)); }
+    // knit scarf, red and green stripes, with a trailing end
+    lcyl(nx - .02, ny - .1, 0, .09, .07, .09, C.redB, 0, 0, 0, 0, .25); lcyl(nx - .04, ny - .17, 0, .09, .07, .09, C.fir, 0, 0, 0, 0, .25);
+    lbox(nx - .14, ny - .38, .06, .05, .3, .09, C.redB, 0, 0, 0, 0, .15);
+    ring(1.28, .37, .19, 0); ringGlow(1.3, 0);
+  },
+  firefly(x, z, r, t, blink = 1) {
+    frame(x, BY, z, r);
+    lsph(0, .1, 0, .16, .1, .13, C.shell, CER); lsph(-.02, .13, 0, .1, .05, .11, C.wood, CER);
+    for (let k = 0; k < 3; k++) for (const s of SD2) lcyl(-.05 + k * .05, .1, s * .05, .008, .13, .008, C.brass, BR, 0, 0, 0, s * 2.2 + sin(t * 20 + k) * .15);
+    lfwd(.07, .1, .02, .006, .06, C.brass, PI / 2 + .3, BR); lfwd(.07, .1, -.02, .006, .06, C.brass, PI / 2 + .3, BR);
+    const g = .5 + .5 * sin(t * 6 + x * 3);
+    lspr(0, .2, 0, .22, C.gold2, 0, (1.2 + 1.5 * g) * blink); lsph(0, .16, 0, .06, .05, .06, C.gold2, 4, 0, 2 + 2 * g);
+    if (((t * 2 + x) % 1) < .4) lspr(-.25, .12, 0, .15, MIST2, 4, .5);
+  },
+  otter(x, z, r, t, v, sweep = 1) {
+    frame(x, BY, z, r);
+    lsph(0, .22, 0, 1.15, .34, .4, C.shell, CER); lsph(-.05, .27, 0, .75, .2, .38, C.wood, CER);
+    lsph(.58, .32, 0, .32, .27, .28, C.shell, CER); lsph(.74, .3, 0, .12, .1, .13, C.shellW, CER); eyes(.68, .38, 0, .08, .075);
+    for (const k of SD2) lsph(.32, .08, k * .2, .2, .06, .1, C.wood, CER);
+    const sw = sin(t * 5) * .5 * sweep;
+    lbox(-.72, .12, 0, .3, .08, .14, C.wood, 0, sw);
+    const bx = -.72 - cos(sw) * .3, bz = sin(sw) * .3; lbox(bx, .02, bz, .35, .1, .4, C.woodD, 0, sw);
+    if (sweep && ((t * 3) % 1) < .5) lspr(bx - .2, .1, bz, .22, MIST2, 4, .5);
+    ring(.22, .52, .21); ringGlow(.25);
+  },
+  mule(x, z, r, t, v, charge = 1) {
+    frame(x, BY, z, r); const ph = t * 5;
+    for (const [lx, lz, o] of LEG3) lfwd(lx, .88, lz, .06, .88, C.wood, PI + sin(ph + o) * .3 * v, 0, .2);
+    lsph(0, 1.02, 0, 1.3, .66, .62, C.shell, CER);
+    lfwd(.48, 1.12, 0, .13, .55, C.shell, .55, CER, .1);
+    lsph(.86, 1.5, 0, .5, .3, .3, C.shell, CER); lsph(1.06, 1.43, 0, .2, .2, .24, C.shellW, CER); eyes(.95, 1.57, 0, .11, .1);
+    for (const k of SD2) lcyl(.78, 1.6, k * .1, .05, .38, .03, C.wood, CER, 0, .3, 0, k * .4);
+    lbox(0, 1.3, 0, .86, .09, .66, C.wood); for (const k of SD2) lbox(0, 1.0, k * .33, .7, .32, .04, C.woodD);
+    battery(0, 1.39, 0, 0, charge);
+    lsph(-.64, 1.1, 0, .12, .25, .1, C.wood, CER);
+    ring(1.02, .66, .32); ringGlow(1.05);
+  },
+  courier(x, z, r, t, v, n = 3, charge = 1) {
+    frame(x, BY, z, r); const spin = t * v * 4;
+    for (const [lx, lz] of LEG4) { lcyl(lx, .19, lz, .19, .1, .19, C.dark, 13, spin, 0, 0, PI / 2); lcyl(lx, .19, lz + (lz > 0 ? .02 : .08), .08, .02, .08, C.brass, BR, 0, 0, 0, PI / 2); }
+    lbox(0, .24, 0, 1.15, .5, .78, C.shell, CER); lsph(0, .74, 0, 1.15, .22, .78, C.shell, CER);
+    for (const k of SD2) lbox(0, .34, k * .395, .95, .24, .02, C.wood);
+    // a badger face at the front
+    lsph(.6, .56, 0, .34, .34, .5, C.shell, CER); lbox(.68, .66, 0, .2, .1, .14, C.woodD, 0, 0, 0, 0, 0); eyes(.74, .6, 0, .12, .09);
+    for (const k of SD2) lsph(.55, .76, k * .18, .1, .12, .05, C.wood, CER);
+    for (const k of SD2) for (const j of SD2) lcyl(j * .48, .78, k * .24, .018, .5, .018, C.brass, BR);
+    for (let i = 0; i < n; i++) battery(0, .82 + i * .14, 0, 0, charge, 1);
+    lspr(.85, .45, 0, .3, C.led, 0, .5);
+    ring(.5, .59, .4); ringGlow(.52);
+  },
+  beaver(x, z, r, t, v, carry = 1) {
+    frame(x, BY, z, r); const ph = t * 6;
+    for (const k of SD2) lfwd(.05, .22, k * .16, .06, .22, C.wood, PI + sin(ph + (k > 0 ? 0 : PI)) * .3 * v);
+    lsph(0, .5, 0, .62, .66, .55, C.shell, CER); lsph(-.08, .55, 0, .46, .56, .55, C.wood, CER);
+    lsph(.14, .98, 0, .4, .36, .38, C.shell, CER); lbox(.33, .88, 0, .06, .08, .1, C.cream); eyes(.28, 1.04, 0, .1, .09);
+    for (const k of SD2) lsph(.06, 1.14, k * .15, .1, .1, .05, C.wood, CER);
+    lbox(-.55, .04, 0, .6, .05, .32, C.woodD, 0, 0, 0, 0, 0);
+    if (carry) battery(.42, .58, 0, 0, carry > .5 ? 1 : .15, 1);
+    for (const k of SD2) lfwd(.2, .7, k * .2, .045, .3, C.shell, 1.9, CER);
+    ring(.5, .32, .28); ringGlow(.52);
+  },
+  harvester(x, z, r, t, v) {
+    frame(x, BY, z, r); const hy = 2.25 + sin(t * 3) * .04 * v;
+    for (let k = 0; k < 3; k++) {
+      const a = k / 3 * TAU + .3, lift = max(0, sin(t * 2.6 + k * 2.1)) * .25 * v, fx0 = cos(a) * .95 + sin(t * 2.6 + k * 2.1) * .2 * v, fz0 = sin(a) * .95;
+      const kx = cos(a) * .7, kz = sin(a) * .7;
+      lrod(fx0, lift, fz0, kx, 1.3, kz, .045, C.wood); lrod(kx, 1.3, kz, cos(a) * .2, hy, sin(a) * .2, .05, C.shell, CER);
+      lsph(kx, 1.3, kz, .11, .11, .11, C.brass, BR); lsph(fx0, lift + .04, fz0, .1, .08, .1, C.brass, BR);
+    }
+    lsph(0, hy + .1, 0, .7, .52, .6, C.shell, CER); lsph(-.05, hy + .22, 0, .5, .28, .58, C.wood, CER);
+    lfwd(.3, hy + .25, 0, .06, .8, C.shell, .25, CER);
+    const nx = tipX(.3, .8, .25), ny = tipY(hy + .25, .8, .25);
+    lsph(nx + .05, ny + .03, 0, .26, .16, .16, C.shell, CER); eyes(nx + .1, ny + .07, 0, .06, .055); lfwd(nx + .16, ny, 0, .02, .3, C.brass, PI / 2 + .2, BR, .9);
+    lcyl(nx - .06, ny - .14, 0, .08, .08, .08, C.redB, 0, 0, 0, 0, .25);
+    // woven-basket arms with evergreen boughs and wrapped parcels
+    for (const k of SD2) {
+      lrod(.1, hy + .05, k * .32, .5, hy - .6, k * .55, .035, C.wood);
+      lbox(.5, hy - 1.0, k * .55, .42, .36, .36, C.wood, 0, 0, -.2); lbox(.5, hy - .98, k * .55, .44, .04, .38, C.woodD);
+      lcyl(.45, hy - .66, k * .55, .2, .45, .12, C.fir, 0, 0, 1, 0, k * .5); lcyl(.58, hy - .66, k * .5, .16, .38, .1, C.firL, 0, 0, 1, 0, -k * .3);
+      lbox(.52, hy - .66, k * .62, .16, .14, .16, k > 0 ? C.redB : C.gold, k > 0 ? 0 : BR);
+    }
+    ring(hy + .1, .36, .31); ringGlow(hy + .12);
+  },
+  tortoise(x, z, r, t, on = 0, sleepy = 1, dibber = 0) {
+    frame(x, BY, z, r);
+    for (const [lx, lz] of LEG5) lsph(lx, .1, lz, .2, .2, .2, C.shell, CER);
+    lsph(0, .38, 0, 1.1, .62, .9, C.shell, CER); lsph(0, .5, 0, .86, .44, .72, C.wood, CER);
+    for (let k = 0; k < 6; k++) lsph(cos(k * 1.05) * .26, .66, sin(k * 1.05) * .22, .2, .1, .18, C.walnut, CER);
+    lcyl(0, .7, 0, .16, .12, .16, C.brass, BR); for (let k = 0; k < 6; k++) lsph(cos(k + t * .3) * .12, .84, sin(k + t * .3) * .12, .06, .06, .06, C.brass, BR);
+    const nod = sleepy ? sin(t * .5) * .05 - .06 : 0;
+    lsph(.62, .3 + nod, 0, .3, .24, .26, C.shell, CER); eyes(.72, .36 + nod, 0, .08, .07, sleepy ? .8 : 0);
+    if (dibber) lcyl(.3, .05, 0, .02, .3 + .2 * dibber, .02, C.brass, BR);
+    ring(.38, .56, .46, on); ringGlow(.4, on);
+  },
+  owl(x, y, z, r, t, eye = 1) {
+    frame(x, y, z, r);
+    lsph(0, .3, 0, .42, .56, .4, C.shell, CER); for (const k of SD2) lsph(-.04, .3, k * .2, .3, .42, .06, C.wood, CER, 0, 0, k * .15);
+    lsph(.05, .68, 0, .4, .34, .38, C.shell, CER);
+    for (const k of SD2) lcyl(.02, .8, k * .12, .04, .12, .03, C.wood, CER, 0, 1, 0, k * .4);
+    for (const k of SD2) { lsph(.2, .7, k * .09, .07, .13, .13, C.gold2, 4, 0, 2.6 * eye); lspr(.24, .7, k * .09, .18, C.gold2, 0, .9 * eye); }
+    lfwd(.22, .62, 0, .02, .06, C.brass, PI / 2 + .5, BR, 1);
+    for (const k of SD2) lbox(.08, 0, k * .08, .14, .03, .06, C.brass, BR);
+    ring(.3, .22, .21, 1); ringGlow(.3);
+  },
+  beetle(x, y, z, r, t) {
+    frame(x, y, z, r);
+    lsph(0, 0, 0, .62, .28, .5, C.shell, CER); lsph(-.04, .05, 0, .5, .2, .48, C.wood, CER); lbox(-.04, .15, 0, .02, .02, .5, C.brass, BR);
+    lsph(.3, 0, 0, .2, .16, .22, C.shell, CER); eyes(.37, .03, 0, .07, .06);
+    lcyl(-.04, .14, 0, .14, .2, .14, C.brass, BR, 0, .1); lsph(-.04, .25, 0, .2, .18, .2, C.wood, 0);
+    for (let k = 0; k < 3; k++) for (const s of SD2) lcyl(-.15 + k * .15, -.05, s * .2, .01, .16, .01, C.brass, BR, 0, 0, 0, s * 2.4);
+    const p = (t * 1.2) % 1; lspr(0, -.2 - p * .5, 0, .1, C.cream, 0, .3 * (1 - p));
+    ring(0, .32, .26); ringGlow(.02);
+  },
+  humming(x, y, z, r, t) {
+    frame(x, y, z, r);
+    lsph(0, 0, 0, .2, .1, .1, C.shell, CER); lsph(.1, .04, 0, .09, .08, .08, C.shell, CER); lsph(-.02, .03, 0, .1, .04, .09, C.wood, CER);
+    lfwd(.14, .04, 0, .006, .14, C.brass, PI / 2 + .3, BR); eyes(.13, .06, 0, .03, .03);
+    lspr(0, .06, .09, .14, MIST1, 0, .2); lspr(0, .06, -.09, .14, MIST1, 0, .2);
+    const p = (t * 1.5) % 1; lspr(.27, .0 - p * .6, 0, .05, MIST3, 0, .6 * (1 - p));
+    lcyl(0, -.02, 0, .055, .01, .055, C.green1, 4, 0, 0, 2.6);
+  },
+};
+// ---------------- the working bots: routes and timing ----------------
+const LOBBY_ELEV = [[-6.2, -37.6], [-2.1, -37.6], [2.1, -37.6], [6.2, -37.6]];
+const BOT = {};
+function setupBots() {
+  BOT.reindeer = route([[-10, 23.4], [4, 23.6], [16, 23.5], [30, 23.6]], .5);
+  BOT.bear = route([[-30, 27.5], [0, 27.5], [24, 27.5], [44, 27.5]], .5);
+  BOT.harv = route([[-10, 48.6], [20, 48.4], [48, 48.6]], .5);
+  BOT.mule = route([[63, 23.4], [40, 23.6], [16, 23.2], [12, 16], [10, 2], [6, -12], [2.9, -18], [2.9, -26], [2.4, -32], [2.1, -36.2]], .4);
+  BOT.cour = route([[-17, 90], [-17, 60], [-14, 47.8], [-2, 47.6], [6.6, 45], [6.6, 27], [9, 18], [8.5, 4], [5, -10], [-2.9, -18], [-2.9, -26], [-2.4, -32], [-2.1, -36.2]], .4);
+  BOT.otter = route([[-8.5, 18], [-8.6, 8], [-8, -6], [-5, -13], [0, -16], [5, -13], [8, -6], [8.6, 8], [8.5, 18], [0, 19.5], [-8.5, 18]], .4);
+  BOT.fire = route([[-14.5, -19], [-14.5, 19], [14.5, 19], [14.5, -19], [-14.5, -19]], .4);
+  BOT.beaver = route([[41, 28.2], [43.5, 25], [46, 22.4]], .3);
+  BOT.pen = route([[6.5, 6.4], [4.6, 3.2], [3.4, 1.2]], .3);
+}
+// the turnstile wings, the elevator doors and the moving cars also live here
+const DYN = { bear: { x: 0, z: 0 }, elev: [0, 0, 0, 0], turn: 0, mule: { x: 0, z: 0, hide: 0 }, cour: { x: 0, z: 0, hide: 0 }, lights: new Float32Array(16 * 8), ln: 0, movers: new Float32Array(32), mn: 0 };
+function dlight(x, y, z, r, c, i) { if (DYN.ln >= 16) return; const o = DYN.ln++ * 8, f = DYN.lights; f[o] = x; f[o + 1] = y; f[o + 2] = z; f[o + 3] = r; f[o + 4] = c[0]; f[o + 5] = c[1]; f[o + 6] = c[2]; f[o + 7] = i; }
+function mover(x, z) { if (DYN.mn < 16) { DYN.movers[DYN.mn * 2] = x; DYN.movers[DYN.mn * 2 + 1] = z; DYN.mn++; } }
+// a ping-pong walker along a route: returns distance, with smooth turnarounds and pauses at each end
+let PPD = 0; // direction of the last pingpong call
+function pingpong(R, t, speed, pause) { const L = R.len, T = L / speed, cyc = 2 * (T + pause), u = ((t % cyc) + cyc) % cyc; if (u < T) { PPD = 1; return u * speed; } if (u < T + pause) { PPD = 0; return L; } if (u < 2 * T + pause) { PPD = -1; return L - (u - T - pause) * speed; } PPD = 0; return 0; }
+// a delivery run: walk the route in, wait at the elevator, ride up (hidden), come back down and walk out
+const DM = { d: 0, dir: 0, stage: 0, k: 0 }, DC = { d: 0, dir: 0, stage: 0, k: 0 };
+function delivery(R, t, speed, o, out) {
+  const T = R.len / speed, cyc = 2 * T + 16, u = ((t + o) % cyc + cyc) % cyc;
+  out.d = R.len; out.dir = 0; out.k = 0;
+  if (u < T) { out.d = u * speed; out.dir = 1; out.stage = 0; out.k = u / T; }
+  else if (u < T + 3) { out.stage = 1; out.k = (u - T) / 3; }
+  else if (u < T + 11) { out.stage = 2; out.k = (u - T - 3) / 8; }
+  else if (u < T + 16) { out.stage = 3; out.k = (u - T - 11) / 5; }
+  else { out.d = R.len - (u - T - 16) * speed; out.dir = -1; out.stage = 4; }
+  return out;
+}
+const yawOf = (dx, dz) => atan2(-dz, dx);
+function drawBots(t) {
+  DYN.ln = 0; DYN.mn = 0;
+  // lamplighter reindeer: walks the north sidewalk from lamp to lamp
+  { const d = pingpong(BOT.reindeer, t * .6, .55, 4), dir = PPD, p = along(BOT.reindeer, d); const y = yawOf(p.dx * (dir || 1), p.dz * (dir || 1)); R.reindeer(p.x, p.z, y, t, dir ? 1 : 0); dlight(p.x, 2.6, p.z, 7, C.warm, 3); mover(p.x, p.z); }
+  // gift-wrapping penguins shuttle between the table and the tree
+  for (let i = 0; i < 3; i++) { const d = pingpong(BOT.pen, t + i * 2.7, .45, 1.8), dir = PPD, p = along(BOT.pen, d); R.penguin(p.x + (i - 1) * .7, p.z + (i - 1) * .55, yawOf(p.dx * (dir || 1), p.dz * (dir || 1)), t + i, dir ? 1 : 0, dir < 0 ? 0 : 1 + (i & 1)); }
+  // ornament-hanging fox circles the tree, its telescoping tail reaching up to the boughs
+  { const a = t * .12, x = sin(a) * 6.3, z = -2 + cos(a) * 6.3, yaw = yawOf(cos(a), -sin(a)); const toTree = atan2(-(-2 - z), -x) - yaw; const ext = .5 + .5 * sin(t * .7); R.fox(x, z, yaw, t, 1, toTree, ext, .55 + .2 * ext); }
+  // snowy owl drone adjusting the star
+  { const a = t * .5, y = 18.2 + sin(t * 1.4) * .15; R.owlDrone(sin(a) * 1.1, y, -2 + cos(a) * 1.1, a + PI, t, 1); dlight(0, y, -2, 6, C.gold2, 3); }
+  // polar bear hauling a sled of parcels along the south bike lane
+  { const d = pingpong(BOT.bear, t + 20, .8, 3), dir = PPD, p = along(BOT.bear, d); R.bear(p.x, p.z, yawOf(p.dx * (dir || 1), p.dz * (dir || 1)), t, dir ? 1 : 0); mover(p.x, p.z); DYN.bear.x = p.x; DYN.bear.z = p.z; }
+  // harvester tripod with boughs and parcels along the hotel windows
+  { const d = pingpong(BOT.harv, t + 60, .45, 5), dir = PPD, p = along(BOT.harv, d); R.harvester(p.x, p.z, yawOf(p.dx * (dir || 1), p.dz * (dir || 1)), t, dir ? 1 : 0); }
+  // heron waterer in its knit scarf, misting the rain garden
+  { const u = sin(t * .25); R.heron(30 + u * 1.4, 25.7, u > 0 ? PI : 0, t, abs(cos(t * .25))); }
+  // otter sweeping the icy path; firefly pair clearing snow (blinking warm gold)
+  { const d = (t * .9) % BOT.otter.len, p = along(BOT.otter, d); R.otter(p.x, p.z, yawOf(p.dx, p.dz), t, 1); }
+  for (let i = 0; i < 2; i++) { const d = (t * .5 + i * .6) % BOT.fire.len, p = along(BOT.fire, d); R.firefly(p.x + i * .25, p.z + i * .2, yawOf(p.dx, p.dz), t + i); }
+  // pack mule and courier: battery deliveries through the turnstile doors to the Centergy elevators
+  const dm = delivery(BOT.mule, t, .7, 0, DM), dc = delivery(BOT.cour, t, .9, 18, DC);
+  DYN.elev[2] = dm.stage === 1 ? min(1, dm.k * 3) : dm.stage === 2 ? max(0, 1 - dm.k * 4) : dm.stage === 3 ? (dm.k < .7 ? min(1, dm.k * 4) : max(0, (1 - dm.k) * 3)) : 0;
+  DYN.elev[1] = dc.stage === 1 ? min(1, dc.k * 3) : dc.stage === 2 ? max(0, 1 - dc.k * 4) : dc.stage === 3 ? (dc.k < .7 ? min(1, dc.k * 4) : max(0, (1 - dc.k) * 3)) : 0;
+  for (let rig = 0; rig < 2; rig++) {
+    const D = rig ? dc : dm, key = rig ? 'cour' : 'mule';
+    const Rt = rig ? BOT.cour : BOT.mule, p = along(Rt, D.d), back = D.stage >= 3, hide = D.stage === 2 || (D.stage === 1 && D.k > .7) || (D.stage === 3 && D.k < .3);
+    let x = p.x, z = p.z; if (D.stage === 1) z -= D.k * 1.2; if (D.stage === 3) z -= (1 - D.k) * 1.2;
+    const y = D.dir < 0 ? yawOf(-p.dx, -p.dz) : D.dir > 0 ? yawOf(p.dx, p.dz) : (back ? PI / 2 : -PI / 2);
+    DYN[key].x = x; DYN[key].z = z; DYN[key].hide = hide;
+    if (!hide) { if (rig) R.courier(x, z, y, t, D.dir ? 1 : 0, 3, back ? .1 : 1); else R.mule(x, z, y, t, D.dir ? 1 : 0, back ? .1 : 1); mover(x, z); }
+  }
+  // beaver carrying packs between a tarped car and the Charge Bar
+  { const d = pingpong(BOT.beaver, t, .5, 3), dir = PPD, p = along(BOT.beaver, d); R.beaver(p.x, p.z, yawOf(p.dx * (dir || 1), p.dz * (dir || 1)), t, dir ? 1 : 0, dir > 0 ? 1 : dir < 0 ? .1 : 0); }
+  // night-watch owl on the lamppost and a hovering beetle feeder and hummingbird
+  R.beetle(-11.5, 1.6 + sin(t * 2) * .06, 2.5 + 1.8, -PI / 2 + sin(t * .4) * .3, t);
+  R.humming(-1.6 + sin(t * .9) * .5, .9 + sin(t * 3) * .05, -20.2, sin(t * .9) > 0 ? 0 : PI, t);
+  // turnstile wings turn steadily, a little faster while a bot passes through
+  const near = (D) => hypot(D.x - 0, D.z + 23.2) < 4 && !D.hide;
+  DYN.turn += (near(DYN.mule) || near(DYN.cour) ? .03 : .008);
+  turnstile(DYN.turn); elevatorDoors();
+  // two cars drive slowly along 5th, with the smart streetlights brightening as they pass
+  for (let i = 0; i < 2; i++) { const east = i === 0, x = east ? ((t * 5.5 + 60) % 420) - 210 : 210 - ((t * 5 + 150) % 420), z = east ? 39 : 33.8; car(x, z, east ? 0 : PI, 1, i + 2); dlight(x + (east ? 3.2 : -3.2), .8, z, 14, C.led, 6); spr(x + (east ? -2.25 : 2.25), .75, z + .6, .12, C.redB, 0, 3); spr(x + (east ? -2.25 : 2.25), .75, z - .6, .12, C.redB, 0, 3); mover(x, z); }
+}
+// revolving glass turnstile at the Centergy One main entrance (wings are drawn every frame)
+function turnstile(a) {
+  for (let k = 0; k < 3; k++) { const w = a + k * TAU / 3; box(0 + cos(w) * .78, .05, -23.2 + sin(w) * .78, 1.5, 2.3, .03, C.metal, 13, -w); box(cos(w) * 1.5, .05, -23.2 + sin(w) * 1.5, .05, 2.3, .06, C.brass, BR, -w); }
+}
+function elevatorDoors() {
+  for (let i = 0; i < 4; i++) { const [x, z] = LOBBY_ELEV[i], o = DYN.elev[i] * .62; for (const k of SD2) box(x + k * (.31 + o), 0, z + .08, .62, 2.4, .06, STEEL, 13); }
+}
+// ---- modern cars: smooth bodies built from continuous curved pieces ----
+// The body is a straight-sided core with an elliptical shoulder rolling into the belt line, a rounded rocker below,
+// and half-elliptical ends with rounded corners, so nothing above the sill shows a hard edge. The glass is one
+// flush tapered canopy (sloped windshield and rear window, side glass leaning in) with a body-coloured roof on top.
+// Body types: [length, half wheelbase, wheel radius, belt, roof, canopy centre x, canopy length, width, canopy taper,
+//              canopy lean back, pickup bed]
+const CAR_TYPES = [
+  [4.05, 1.27, .31, .86, 1.48, -.3, 2.85, 1.78, .36, .12, 0], // compact hatchback
+  [4.75, 1.42, .32, .84, 1.43, -.22, 2.95, 1.84, .38, .12, 0], // sedan
+  [4.6, 1.38, .36, 1.0, 1.68, -.28, 3.3, 1.88, .3, .1, 0],    // crossover SUV
+  [4.85, 1.5, .33, .98, 1.98, -.26, 4.1, 1.86, .2, .05, 0],    // small electric van
+  [5.3, 1.68, .36, 1.0, 1.8, .55, 2.3, 1.9, .3, .05, 1],       // pickup
+];
+// pearl white, silver, graphite, deep blue, red, sage, sand, slate
+const PAINTS = [[.86, .86, .83], [.6, .62, .64], [.17, .18, .2], [.05, .11, .3], [.55, .05, .05], [.36, .4, .34], [.52, .48, .4], [.28, .34, .4]];
+const TIRE = [.025, .025, .03], RIM = [.55, .57, .6], UNDER = [.03, .03, .035], CARGLASS = [.06, .08, .11], LEDW = [1, .95, .88], LEDR = [1, .08, .05];
+const SHADOW = [.012, .013, .02], PAINT = 19, FABRIC = 20, TARPC = [.05, .075, .18], TARPD = [.03, .035, .06], TARPW = [.12, .15, .26], TARPG = [.025, .04, .11];
+let CARY = 0; // base height for cars (raised on the parking deck)
+// the shell of a car, drawn in paint and glass, or as a stretch cover lying e metres off the paint
+function carShell(T, P, G, mat, gmat, e) {
+  const [L, , wr, belt, roof, gx, gl, W, tp, lean, bed] = T, s0 = wr * .78, ys = belt - .18, W2 = W / 2 + e, ex = L / 2 - .5, We = W + 2 * e;
+  lbox(0, s0 + .07, 0, L - 1 + .002, ys - s0 - .07, We, P, mat);                                  // core, straight sides
+  lcyl(-ex, ys, 0, W2, 2 * ex, .18 + e, P, mat, PI / 2, 0, 0, PI / 2);                             // shoulder rolling into the belt
+  lcyl(-ex, s0 + .07, 0, W2, 2 * ex, .08 + e, P, mat, PI / 2, 0, 0, PI / 2);                       // rounded rocker
+  for (const k of SD2) {
+    lcyl(k * ex, s0 + .07, 0, .5 + e, ys - s0 - .07, W2, P, mat);                                  // half-elliptical ends
+    lsph(k * ex, ys, 0, 1 + 2 * e, .36 + 2 * e, We, P, mat);                                       // rounded nose and tail tops
+    lsph(k * ex, s0 + .07, 0, 1 + 2 * e, .16 + 2 * e, We, P, mat);                                 // rounded lower corners
+  }
+  if (bed) lbox(-1.62, belt - .32, 0, 1.96, .34 + e, W - .22, e ? TARPC : UNDER, mat);             // pickup bed (covered flat)
+  const hg = roof - ys - .08, sl = sin(lean), cl = cos(lean), tx = gx - sl * hg, ty = ys + cl * hg;
+  lcyl(gx, ys, 0, W * .49 + e, hg, gl / 2 + e, G, gmat, PI / 2, tp, 0, -lean);                    // flush tapered glass canopy
+  lsph(tx, ty, 0, (W * .98 * (1 - tp) + .03) + 2 * e, .12 + 2 * e, gl * (1 - tp) * 1.04 + 2 * e, P, mat, PI / 2, 0, -lean); // roof
+  if (!e) lbox(gx + .08, ys, 0, W * .985, hg, .09, P, mat, PI / 2, tp, 0, -lean);                     // B-pillar between the side windows
+  const mx = gx + gl * .34;
+  for (const k of SD2) lsph(mx, belt - .05, k * (W / 2 - .02), .24 + 2 * e, .13 + 2 * e, .2 + 2 * e, P, mat); // mirrors
+  return mx;
+}
+function car(x, z, r, moving = 0, ci = 0, cover = 0, charge = 0) {
+  frame(x, CARY - .15, z, r);
+  const T = CAR_TYPES[(ci * 7 + 3) % 5], P = PAINTS[(ci * 5 + 1) % 8], [L, wb, wr, belt, , , , W] = T, ys = belt - .18;
+  lbox(0, .004, 0, L + .2, .01, W + .3, SHADOW, 0);                                                // contact shadow on the snow
+  lbox(0, wr * .35, 0, L - .7, wr * .45, W - .16, UNDER, 0);                                       // underbody between the wheels
+  const oz = W / 2 + (cover ? .03 : .014), az = W / 2 + (cover ? .016 : .002), ar = min(wr + .07, ys + .03 - wr);
+  for (let w = 0; w < 4; w++) {
+    const wx = w & 1 ? -wb : wb, s = w & 2 ? -1 : 1;
+    lcyl(wx, wr, s > 0 ? oz - .24 : -oz, wr, .24, wr, TIRE, 0, 0, 0, 0, PI / 2);                    // tire
+    lcyl(wx, wr, s > 0 ? oz : -oz - .012, wr * .64, .012, wr * .64, RIM, 13, 0, 0, 0, PI / 2);     // alloy face
+    lcyl(wx, wr, s > 0 ? oz + .012 : -oz - .02, wr * .3, .008, wr * .3, UNDER, 13, 0, 0, 0, PI / 2); // hub
+    lcyl(wx, wr, s > 0 ? az : -az - .006, ar, .006, ar, C.eye, 0, 0, 0, 0, PI / 2);                 // dark wheel arch
+  }
+  const ex = L / 2 - .5;
+  if (!cover) {
+    carShell(T, P, CARGLASS, PAINT, PAINT, 0);
+    lcyl(ex, ys - .08, 0, .506, .04, W / 2 + .006, LEDW, 4, 0, 0, moving ? 3.5 : .12);             // slim LED bar, front
+    lcyl(-ex, ys - .06, 0, .506, .04, W / 2 + .006, LEDR, 4, 0, 0, moving ? 2.2 : .3);             // light bar, rear
+    for (const k of SD2) for (const hx of [.3, -.7]) lbox(hx, ys - .07, k * (W / 2 + .002), .17, .025, .008, RIM, 13); // flush handles
+    if (moving) for (const k of SD2) lspr(L / 2 + .05, ys - .06, k * .6, .22, C.led, 0, 1.4);
+  } else {
+    // a tight stretch cover: the same shell 1.2 cm out, a hem tucked just under the sill, tension wrinkles
+    const mx = carShell(T, TARPC, TARPG, FABRIC, FABRIC, .012), s0 = wr * .78;
+    lbox(0, s0 - .045, 0, L - 1, .04, W - .02, TARPD, FABRIC); for (const k of SD2) lcyl(k * ex, s0 - .045, 0, .49, .04, W / 2 - .01, TARPD, FABRIC);
+    for (let w = 0; w < 4; w++) {                                                                  // fans of wrinkles over each arch
+      const wx = w & 1 ? -wb : wb, s = w & 2 ? -1 : 1;
+      for (let j = -1; j <= 1; j++) lbox(wx + j * .16, wr + ar - .05, s * (W / 2 + .014), .008, .14 + .04 * (1 - abs(j)), .012, TARPW, FABRIC, PI / 2, 0, 0, j * .45);
+    }
+    for (const k of SD2) for (let j = 0; j < 3; j++) lbox(mx - .12 - j * .1, ys - .24, k * (W / 2 + .014), .008, .2, .012, TARPW, FABRIC, PI / 2, 0, 0, -.5 - j * .25); // wrinkles below the mirrors
+    const lc = charge > .5 ? C.green1 : C.amber;
+    lbox(L / 2 - .75, ys - .1, W / 2 + .016, .08, .05, .008, lc, 4, 0, 0, 2.4); lspr(L / 2 - .75, ys - .08, W / 2 + .06, .1, lc, 0, 1.4);
+  }
+}
+
+// ---- 40-world.js ----
+// Tech Square on 5th Street, Midtown Atlanta, at night in winter, as a Festival of Lights for A Christmas Carol.
+// Footprints and heights from OpenStreetMap (© OpenStreetMap contributors, ODbL), via goals/world/energy/tech-square-map.js,
+// in metres with the origin at the square's centre, +X east and +Z south. 5th Street runs east-west along Z = 36.4.
+// Three Spirits: Christmas Present (gold) fills the square, the hotel and the cafes; Christmas Past (silver) glows over the
+// oldest trees and stone lanterns along TSRB and the Global Learning Center; Christmas Yet to Come is the fog-wrapped west edge.
+const ST = { z: 36.4, n: 29.4, s: 43.4 };          // 5th Street centre and curbs
+const SQ = { x0: -21.6, x1: 22, z0: -23.2, z1: 21 }; // the square
+const ZONE = { future: -96, past: -24 };            // west of future: Yet to Come; future..past: Past; east: Present
+const zoneCol = x => x < ZONE.future ? C.futureL : x < ZONE.past ? C.silverL : C.warm;
+const TREE = { x: 0, z: -2, h: 17 };
+const GF = 4.6; // ground-floor height
+const M = (ux, uz) => [(ux - 38) * 4, (uz + 8.5) * 4];
+// far buildings around the square: [x0, x1, z0, z1, height (data units of 4 m), 0 brick 1 glass 2 deck]
+const FAR = [
+  [59, 86, 9, 25, 4.67, 0], [58.8, 67, 3.2, 9, 4.67, 1], [58.4, 86.8, -18.8, -1.1, 3.4, 1], [38.1, 53.2, -34.4, -28.1, 24.5, 1], [59, 86.3, -30.2, -21.8, 8, 1],
+  [17.2, 52.9, -71.3, -43.4, 17.1, 1], [17.3, 31.4, -51.6, -28.3, 4.5, 2], [72.3, 86.3, -42.9, -38.3, 16, 1], [75.6, 86.8, -71.1, -50.5, 24, 1],
+  [76.9, 85.8, 29.7, 46.4, 29.73, 1], [58.8, 76.9, 40.6, 45.9, 6, 1], [46.5, 51.6, 29, 46, 4.67, 1], [74, 86.3, 50.8, 66.5, 13.5, 1], [39, 52, 51, 80.5, 17.1, 1],
+  [98.4, 108.4, -10.9, 13, 16.25, 0], [94.3, 122.5, -31.2, -17.9, 5.4, 1], [94, 117.6, 18, 46.9, 5.44, 2], [29.5, 47, 24.6, 46, 4.5, 2], [57.8, 71.3, 50.6, 80.9, 5.4, 1],
+  [-2, 14, -50, -40, 3, 0], [-10, 4, -60, -52, 2.5, 0], [-26, -12, -40, -27, 2.2, 0],
+];
+const bld = (x0, x1, z0, z1, y0, h, c, mat, sd, lyo = 0) => E(0, (x0 + x1) / 2, y0, (z0 + z1) / 2, 0, x1 - x0, h, z1 - z0, 0, c, mat, 0, sd, lyo + h, lyo);
+
+// ---- Victorian gas lamp (1840s): fluted iron post, ladder bar, four-sided glass lantern, flickering flame ----
+function lampV(x, z, c = C.warm, int = 9) {
+  cyl(x, 0, z, .26, .5, C.iron, 13, .2); cyl(x, .45, z, .3, .08, C.iron, 13);
+  cyl(x, .5, z, .085, 2.95, C.iron, 13, .3); for (let k = 0; k < 6; k++) cyl(x + cos(k) * .075, .55, z + sin(k) * .075, .018, 2.6, C.iron, 13, .3);
+  cyl(x, 1.1, z, .12, .06, C.iron, 13); cyl(x, 3.32, z, .13, .1, C.iron, 13);
+  box(x, 3.05, z, .95, .05, .05, C.iron, 13); for (const k of SD2) sph(x + k * .47, 3.075, z, .07, .07, .07, C.iron, 13);
+  box(x, 3.42, z, .24, .05, .24, C.iron, 13);
+  for (const a of SD2) for (const b of SD2) box(x + a * .2, 3.47, z + b * .2, .03, .55, .03, C.iron, 13, 0, 0, 0, 0);
+  glass(x, 3.47, z, .4, .55, .4, .05, 0, 0, -.2);
+  box(x, 3.62, z, .07, .18, .07, c, 4, 0, .5, 7);
+  box(x, 4.02, z, .58, .28, .58, C.iron, 13, 0, 1); sph(x, 4.36, z, .1, .1, .1, C.iron, 13);
+  spr(x, 3.72, z, 1.2, c, 2, .9); spr(x, 3.72, z, .35, c, 2, 3);
+  light(x, 3.7, z, 15, c, int, 1);
+}
+// ---- smart LED streetlight on the curb (brightens as bots or cars pass) ----
+function lampLED(x, z, dir) {
+  const lc = x < ZONE.future ? C.futureL : x < ZONE.past ? C.silverL : C.led, li = x < ZONE.future ? 1.5 : x < ZONE.past ? 5 : 8;
+  cyl(x, 0, z, .12, 7.8, C.metal, 13, .3); box(x, 7.6, z + dir * 1.1, .1, .1, 2.3, C.metal, 13);
+  box(x, 7.45, z + dir * 2.1, .36, .14, .85, C.metal, 13); box(x, 7.43, z + dir * 2.1, .3, .02, .75, lc, 4, 0, 0, 3 * li / 8);
+  spr(x, 7.35, z + dir * 2.1, .7, lc, 0, .9 * li / 8);
+  light(x, 7.2, z + dir * 2.1, 22, lc, li, 2);
+}
+// ---- bare winter tree, frost along every branch, warm string lights ----
+function treeBare(x, z, s, lightsC = C.warm, n = 5, glowI = 2.2) {
+  const sd = x * 7.31 + z * 3.17;
+  cyl(x, 0, z, .14 * s, 3.4 * s, C.bark, 0, .45);
+  for (let i = 0; i < n; i++) {
+    const yaw = sd + i * TAU / n + sin(sd + i) * .3, tl = .55 + .2 * sin(sd * 3 + i), y0 = (2.3 + .25 * i) * s, L = (2.4 + .6 * sin(sd + i * 2)) * s;
+    cylE(x, y0, z, .085 * s, L, .085 * s, C.bark, 0, yaw, .55, 0, tl);
+    const dx = sin(tl) * sin(yaw), dz = sin(tl) * cos(yaw), dy = cos(tl);
+    for (const k of SD2) { const f = .55 + .15 * k, bx = x + dx * L * f, by = y0 + dy * L * f, bz = z + dz * L * f; cylE(bx, by, bz, .04 * s, 1.5 * s, .04 * s, C.bark, 0, yaw + k * .7, .6, 0, tl + .25); for (const j of SD2) cylE(bx + dx * .4 * s, by + dy * .4 * s, bz + dz * .4 * s, .018 * s, .8 * s, .018 * s, C.bark, 0, yaw + k * .7 + j * .9, .5, 0, tl - .1 + j * .3); }
+    for (let j = 1; j <= 4; j++) { const f = j / 4.4; spr(x + dx * L * f, y0 + dy * L * f + .05, z + dz * L * f, .12, lightsC, 2, glowI * 1.3); }
+  }
+}
+// ---- flush tree planter: granite edge level with the paving, iron grate, snowy soil ----
+function planter(x, z, w = 2.6) {
+  box(x, -.02, z, w, .046, w, C.granite, 17); box(x, -.01, z, w - .3, .04, w - .3, C.soil, 12);
+}
+// ---- the great tree: Victorian, tall, candles, glass baubles, ribbon, a star (topped by the owl drone) ----
+const SWP = [0, 0, 0];
+function greatTree() {
+  const { x, z, h } = TREE;
+  box(x, 0, z, 5.2, .55, 5.2, C.walnut, 9); box(x, .55, z, 5.3, .08, 5.3, C.brass, BR);
+  for (const k of SD2) { box(x, .1, z + k * 2.61, 5.2, .35, .04, C.redB); box(x + k * 2.61, .1, z, .04, .35, 5.2, C.redB); }
+  cyl(x, .6, z, .45, h * .2, C.bark);
+  for (let k = 0; k < 7; k++) {
+    const y = h * (.1 + k * .12), r = h * (.29 - k * .037) * (1 + .07 * sin(k * 2.7)), n = 28 - k * 2;
+    cyl(x, y, z, r * .74, h * .23, k & 1 ? C.fir : C.firL, 18, .92);
+    for (let j = 0; j < n; j++) { const a = j * TAU / n + k * .7 + sin(j * 3.7) * .12, L = r * (.72 + .14 * sin(j * 5.3 + k)); E(1, x + cos(a) * r * .3, y + h * .09, z + sin(a) * r * .3, atan2(cos(a), sin(a)), .9 - k * .07, L * .92, .7 - k * .05, .8, j & 1 ? C.firL : C.fir, 18, 0, 1, L * .92, (k ? 2.38 : 2.1) + .1 * sin(j * 2.1 + k)); }
+  }
+  seed(11);
+  for (let k = 0; k < 120; k++) {
+    const f = k / 120, y = h * (.14 + .78 * f), r = (h * .28 * (1 - f) + .5) * .97, a = k * 2.4;
+    const px = x + cos(a) * r, pz = z + sin(a) * r;
+    if (k % 3 === 0) { const c = [C.redB, C.gold, C.silver, C.fir][k % 4]; sph(px, y, pz, .19, .19, .19, c, BR, 0, .1); }
+    else if (k % 3 === 1) { cyl(px, y - .05, pz, .035, .2, C.cream); spr(px, y + .2, pz, .16, C.candle, 2, 2); }
+    else spr(px, y, pz, .2, k % 7 ? C.warm2 : C.redB, 2, 1.8);
+  }
+  // ribbon swags hung between bows round five tiers
+  for (let k = 0; k < 5; k++) { const yb = h * (.2 + k * .14), f = (yb / h - .16) / .74, n = 9 - k;
+    for (let j = 0; j < n; j++) { const a0 = (j + k * .5) * TAU / n, a1 = a0 + TAU / n;
+      const sw = u => { const a = a0 + (a1 - a0) * u, yy = yb - sin(u * PI) * 1.05, rr = h * .25 * (1 - (yy / h - .16) / .74) + .35; SWP[0] = x + cos(a) * rr; SWP[1] = yy; SWP[2] = z + sin(a) * rr; };
+      for (let s = 0; s < 14; s++) { sw(s / 14); const px = SWP[0], py = SWP[1], pz = SWP[2]; sw((s + 1) / 14); const dx = SWP[0] - px, dy = SWP[1] - py, dz = SWP[2] - pz, hl = hypot(dx, dz); box(px + dx / 2, py + dy / 2 - .035, pz + dz / 2, .05, .05, hypot(hl, dy) + .03, C.redB, 7, atan2(dx, dz), 0, .2, -atan2(dy, hl)); }
+      const rr = h * .25 * (1 - f) + .4; sph(x + cos(a0) * rr, yb + .05, z + sin(a0) * rr, .34, .26, .2, C.gold, BR, -a0 + PI / 2); } }
+  // the star: five glowing arms
+  for (let k = 0; k < 5; k++) box(x, h * .965, z, .14, .7, .06, C.gold2, 4, 0, .8, 5, k * TAU / 5);
+  spr(x, h * .985, z, 1.8, C.gold2, 0, .8); light(x, h * .98, z, 14, C.gold2, 10);
+  light(x, h * .4, z + 5, 13, C.warm, 12); light(x, h * .4, z - 5, 13, C.warm, 9); light(x - 5, 2, z, 10, C.warm, 6); light(x, 1.2, z + 4, 9, C.warm2, 7); light(x + 5, 2, z, 10, C.warm, 6);
+  // wrapped presents round the base
+  for (let k = 0; k < 14; k++) { const a = k * .45 + .2, r = 3 + (k % 3) * .35, s = .35 + (k % 4) * .12, c = [C.redB, C.fir, C.gold, C.cream][k % 4]; const px = x + cos(a) * r, pz = z + sin(a) * r; box(px, 0, pz, s, s * .8, s, c, k % 4 === 2 ? BR : 0, a); box(px, 0, pz, s + .01, s * .8 + .01, .05, k % 2 ? C.gold : C.redB, 0, a); }
+}
+// ---- garland along a run with red ribbon bows and warm bulbs ----
+function garland(ax, az, bx, bz, y, sag = .25, bulbs = 1, sc = 1) {
+  const L = hypot(bx - ax, bz - az), n = max(2, Math.round(L / .32));
+  for (let i = 0; i <= n; i++) { const t = i / n, s = sin(fract(t * L / 2.4) * PI) * sag; sph(ax + (bx - ax) * t, y - s, az + (bz - az) * t, .24 * sc, .2 * sc, .24 * sc, i & 1 ? C.fir : C.firL, 0); if (bulbs && i % 3 === 1) spr(ax + (bx - ax) * t, y - s - .08, az + (bz - az) * t, .14, C.warm2, 2, 2.6); }
+  for (let d = 0; d <= L; d += 2.4) { const t = d / L; sph(ax + (bx - ax) * t, y + .05, az + (bz - az) * t, .26, .2, .14, C.redB, 0, atan2(bz - az, bx - ax), .35); }
+}
+const fract = v => v - floor(v);
+// ---- wreath on a door: ring of fir with red bow and gold ---
+function wreath(x, y, z, yaw) {
+  frame(x, y, z, yaw);
+  for (let k = 0; k < 12; k++) { const a = k / 12 * TAU; lsph(0, sin(a) * .3, cos(a) * .3, .12, .16, .16, k & 1 ? C.fir : C.firL); }
+  lsph(0, -.32, 0, .1, .14, .26, C.redB); lsph(.03, .3, 0, .08, .08, .08, C.gold, BR);
+  for (let k = 0; k < 6; k++) { const a = k / 6 * TAU + .3; lsph(.04, sin(a) * .3, cos(a) * .3, .06, .06, .06, C.redB, BR, 0, .4); }
+}
+// ---- a storefront run: mullions, kick plate, transom, glass, doors, candles in every window, garland ----
+// along: 'x' (facade at z=c) or 'z' (facade at x=c); out: +1/-1 toward the street; doors: positions along the run
+const SNOWB = [.92, .94, 1];
+const SEDUM = [[.2, .28, .14], [.32, .3, .14], [.36, .18, .12], [.14, .24, .16]];
+const SIGNS = [[.95, .55, .25], [.35, .75, .45], [.9, .3, .22], [.95, .82, .55], [.55, .7, .95]];
+function storefront(along, c, a0, a1, out, doors = [], doorKind = 'glass', bronze = C.walnut) {
+  const n = max(1, Math.round((a1 - a0) / 2.4)), bw = (a1 - a0) / n;
+  const P = (a, off = 0) => along === 'x' ? [a, c + out * off] : [c + out * off, a];
+  const yawF = along === 'x' ? 0 : PI / 2;     // run direction
+  const yawOut = along === 'x' ? (out > 0 ? -PI / 2 : PI / 2) : (out > 0 ? 0 : PI); // local +X faces out
+  const run = (a, b, y, h, d, col, mat = 0, off = 0) => { const [x0, z0] = P((a + b) / 2, off); box(x0, y, z0, b - a, h, d, col, mat, yawF); };
+  run(a0, a1, 0, .45, .28, C.granite, 17); run(a0, a1, 3.48, .16, .22, bronze, 13); run(a0, a1, 4.45, .18, .3, bronze, 13);
+  for (let i = 0; i <= n; i++) { const [x0, z0] = P(a0 + i * bw); box(x0, 0, z0, .14, GF, .24, bronze, 13, yawF); }
+  for (let i = 0; i < n; i++) {
+    const a = a0 + (i + .5) * bw, door = doors.some(d => abs(d - a) < bw / 2);
+    const [gx, gz] = P(a, 0);
+    glass(gx, 3.64, gz, bw - .14, .8, .03, .05, yawF);
+    if (!door) {
+      glass(gx, .45, gz, bw - .14, 3.03, .03, .05, yawF);
+      const [cx, cz] = P(a, -.35); box(cx, .45, cz, bw - .2, .06, .3, C.cream, 50); cyl(cx, .51, cz, .035, .2, C.cream, 50); cyl(cx, .51, cz, .07, .03, C.brass, 58);
+      spr(cx, .78, cz, .2, C.candle, 2, 2.4);
+    } else {
+      const dw = min(1.1, bw - .5);
+      for (const k of SD2) { const [jx, jz] = P(a + k * (dw / 2 + .06)); box(jx, 0, jz, .12, 2.6, .2, bronze, 13, yawF); }
+      const [hx, hz] = P(a); box(hx, 2.55, hz, dw + .3, .12, .2, bronze, 13, yawF);
+      glass(hx, 2.67, hz, bw - .14, .8, .03, .05, yawF);
+      for (const k of SD2) { const [sx, sz] = P(a + k * (dw / 2 + .55)); glass(sx, .45, sz, (bw - dw) / 2 - .2, 3.03, .03, .05, yawF); }
+      if (doorKind === 'wood') {
+        const [dx, dz] = P(a, .02); box(dx, 0, dz, dw, 2.52, .07, C.woodD, 9, yawF);
+        const [qx, qz] = P(a, .03); glass(qx, 1.35, qz, dw * .6, .9, .02, .1, yawF);
+        const [kx, kz] = P(a, .1); sph(kx, 1.25, kz, .12, .12, .07, C.brass, BR, yawF); cyl(kx, 1.08, kz, .07, .015, C.brass, BR, 0, 0, PI / 2, yawOut + PI / 2);
+      } else {
+        const [dx, dz] = P(a, .02); glass(dx, .05, dz, dw - .08, 2.45, .03, .07, yawF);
+        for (const k of SD2) { const [fx0, fz0] = P(a + k * dw / 2, .02); box(fx0, 0, fz0, .07, 2.52, .07, bronze, 13, yawF); }
+        box(hx, .02, hz, dw, .08, .08, bronze, 13, yawF);
+        const [bx, bz] = P(a, .1); box(bx, 1.05, bz, dw * .7, .05, .05, C.brass, BR, yawF);
+      }
+      const [wx, wz] = P(a, .14); wreath(wx, 1.85, wz, yawOut);
+      // shop signs: a lit name board over the door and a blade sign on an iron bracket
+      const sc = SIGNS[(abs(a * 7 + c * 3) | 0) % SIGNS.length], [nx, nz] = P(a, .16); box(nx, 3.0, nz, dw + .9, .34, .06, sc, 4, yawF, 0, 1.1); box(nx, 2.97, nz, dw + 1, .4, .04, C.brass, BR, yawF);
+      const [px, pz] = P(a + dw / 2 + .75, .55), [ix, iz] = P(a + dw / 2 + .75, .5); box(ix, 3.55, iz, .04, .04, 1, C.iron, 13, yawF); box(px, 2.95, pz, .07, .55, .75, C.cream, 0, yawF); box(px, 3.05, pz, .08, .32, .55, sc, 4, yawF, 0, .9);
+    }
+  }
+  const [g0x, g0z] = P(a0, .3), [g1x, g1z] = P(a1, .3); garland(g0x, g0z, g1x, g1z, 3.75, .28);
+}
+// ---- an interior room behind a storefront ----
+// faces: which sides are glass; others become walls. fill(x0,x1,z0,z1) adds the furnishings.
+const ROOMS = [];
+function room(x0, x1, z0, z1, faces, floorC, floorM, wallC, lc, li, fill) {
+  ROOMS.push([min(x0, x1), max(x0, x1), min(z0, z1), max(z0, z1)]);
+  box((x0 + x1) / 2, -.04, (z0 + z1) / 2, x1 - x0, .08, z1 - z0, floorC, 50 + floorM);
+  const wall = (ax, az, bx, bz) => box((ax + bx) / 2, 0, (az + bz) / 2, max(.2, abs(bx - ax)), GF, max(.2, abs(bz - az)), wallC, 50);
+  if (!faces.includes('N')) wall(x0, z0, x1, z0); if (!faces.includes('S')) wall(x0, z1, x1, z1);
+  if (!faces.includes('W')) wall(x0, z0, x0, z1); if (!faces.includes('E')) wall(x1, z0, x1, z1);
+  box((x0 + x1) / 2, GF - .25, (z0 + z1) / 2, x1 - x0 - .4, .05, z1 - z0 - .4, C.cream, 50);
+  const nx = max(1, Math.round((x1 - x0) / 7)), nz = max(1, Math.round((z1 - z0) / 7));
+  for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
+    const lx = x0 + (i + .5) * (x1 - x0) / nx, lz = z0 + (j + .5) * (z1 - z0) / nz;
+    cyl(lx, GF - .32, lz, .3, .07, lc, 54, 0, 3); light(lx, 3.4, lz, 10, lc, li);
+  }
+  fill(x0, x1, z0, z1);
+}
+// furniture helpers (indoor materials = mat + 50)
+const table = (x, z, w, d, c = C.walnut, h = .76) => { box(x, h - .05, z, w, .05, d, c, 59); for (const a of SD2) for (const b of SD2) box(x + a * (w / 2 - .06), 0, z + b * (d / 2 - .06), .05, h - .05, .05, C.woodD, 50); };
+const chair = (x, z, yaw) => { box(x, 0, z, .42, .45, .42, C.wood, 50, yaw); box(x - cos(yaw) * .19, .45, z + sin(yaw) * .19, .06, .45, .42, C.wood, 50, yaw); };
+const shelf = (x, z, w, h, yaw, books = 1) => { box(x, 0, z, w, h, .35, C.walnut, 59, yaw); if (books) { seed(x * 9 + z); for (let y = .35; y < h - .2; y += .45) for (let k = 0; k < 6; k++) box(x + cos(yaw) * (k / 6 - .42) * w, y, z - sin(yaw) * (k / 6 - .42) * w, w / 7, .3, .26, [[.45, .1, .08], [.1, .2, .3], [.55, .45, .2], [.15, .3, .15]][(k + floor(y * 3)) % 4], 50, yaw); } };
+function smallTree(x, z, h, lit = 1) {
+  cyl(x, 0, z, .35, .4, C.redB, 50); cyl(x, .4, z, .08, h * .2, C.bark, 50);
+  for (let k = 0; k < 4; k++) cyl(x, .4 + h * (.12 + k * .19), z, h * (.26 - k * .05), h * .3, C.fir, 68, .9);
+  for (let k = 0; k < 24; k++) { const f = k / 24, a = k * 2.4, r = h * .24 * (1 - f) + .15; spr(x + cos(a) * r, .5 + h * .85 * f, z + sin(a) * r, .17, k % 4 ? C.warm2 : C.redB, 2, 2 * lit); }
+  box(x, .4 + h * .95, z, .1, .3, .03, C.gold2, 54, 0, .8, 4); spr(x, .5 + h * .98, z, .5, C.gold2, 0, 1);
+  if (lit) light(x, h * .6, z, 7, C.warm, 4, 3);
+}
+// ---- the scene ----
+function buildWorld() {
+  SK = sink([40000, 20000, 20000]); GL = sink([3000, 40, 40]); SP = { f: new Float32Array(32000 * 8), n: 0 }; LT.n = 0;
+  // ground, streets, curbs, sidewalks
+  box(0, -1.16, 0, 1400, 1, 1400, C.snow, 3);
+  box(0, -1.15, ST.z, 1400, 1, ST.s - ST.n, C.road, 5); box(70.8, -1.14, 0, 16, 1, 1400, C.road, 5); box(-80, -1.14, 0, 16, 1, 1400, C.road, 5);
+  for (const z of [ST.n, ST.s]) box(0, -.15, z, 1400, .175, .3, C.granite, 17);
+  for (const [a, b] of [[-500, -88], [-72, 62.8], [78.8, 500]]) { box((a + b) / 2, -.02, (20.6 + ST.n) / 2, b - a, .04, ST.n - 20.6, C.pave, 17); box((a + b) / 2, -.02, (ST.s + 50.6) / 2, b - a, .04, 50.6 - ST.s, C.pave, 17); }
+  box((SQ.x0 + SQ.x1) / 2, -.015, (SQ.z0 + SQ.z1) / 2, SQ.x1 - SQ.x0, .03, SQ.z1 - SQ.z0, C.stone, 10);
+  // green protected bike lanes with planter dividers, lane lines
+  for (const [z0, z1, pz] of [[26.7, 28.3, 28.8], [44.5, 46.1, 43.9]]) {
+    box(-20, -.005, (z0 + z1) / 2, 180, .03, z1 - z0, C.bike, 5);
+    for (let x = -105; x < 64; x += 7.5) { if (abs(x - 8) < 5) continue; box(x, 0, pz, 4.6, .42, .7, C.conc, 0); for (let k = 0; k < 4; k++) { const s = .4 + .18 * fract(sin(x * 3.1 + k * 7.7) * 43.7), sx = x - 1.6 + k * 1.05; sph(sx, .5, pz, s, s * .7, s * .9, [.12, .26, .13], 0); sph(sx + .15, .58, pz - .1, s * .7, s * .6, s * .6, [.1, .22, .11], 0); sph(sx, .5 + s * .3, pz, s * .7, s * .2, s * .6, C.snow, 3); } }
+    for (const ez of [z0 + .1, z1 - .1]) box(-20, .012, ez, 180, .006, .09, C.cream, 0);
+    for (let x = -100; x < 64; x += 24) { if (abs(x - 8) < 6) continue; const zc = (z0 + z1) / 2; for (const k of SD2) cyl(x + k * .42, .012, zc, .27, .006, C.cream, 0); box(x, .013, zc, .84, .006, .06, C.cream, 0, -.3); box(x + .55, .015, zc, .07, .006, .66, C.cream, 0, -.15); }
+  }
+  for (let x = -110; x < 200; x += 6) box(x, -.13, ST.z, 3, .02, .14, C.cream, 0);
+  for (let z = ST.n + .9; z < ST.s - .4; z += 1.15) box(8, -.135, z, 3.6, .02, .55, C.cream, 0); // crosswalk
+  // ---- the buildings facing the square, each with a lit ground floor behind glass ----
+  // TSRB (west side of the square, brick)
+  bld(-68.4, -21.6, -62, 20.8, GF, 23.3 - GF, C.brick, 2, 11, GF);
+  bld(-68.4, -33.6, -62, 8.8, 0, GF, C.brick, 2, 12); bld(-33.6, -21.6, -62, -23.2, 0, GF, C.brick, 2, 13);
+  // Centergy One (north side) and its east wing
+  bld(-13.6, 14, -61.6, -23.2, GF, 65.3 - GF, C.glassB, 1, 21, GF); bld(-13.6, 14, -61.6, -38, 0, GF, C.glassB, 1, 22);
+  bld(14, 60.4, -61.2, -23.2, 0, 56, C.glassB, 1, 23);
+  // Centergy annex (east side)
+  bld(22, 59.6, -23.2, 21.6, GF, 23 - GF, [.12, .14, .18], 1, 31, GF); bld(34, 59.6, -23.2, 9.6, 0, GF, C.glassB, 1, 32);
+  // Global Learning Center and Georgia Tech Hotel across 5th Street
+  bld(-70, -20, 50.2, 138, GF, 18.7 - GF, C.brickL, 2, 41, GF); bld(-70, -20, 62, 138, 0, GF, C.brickL, 2, 42);
+  bld(-14, 56, 50.8, 132.4, GF, 34 - GF, C.brick, 2, 51, GF); bld(-14, 56, 64.8, 132.4, 0, GF, C.brick, 2, 52);
+  // parapets
+  for (const [x0, x1, z0, z1, h] of [[-68.4, -21.6, -62, 20.8, 23.3], [-13.6, 14, -61.6, -23.2, 65.3], [14, 60.4, -61.2, -23.2, 56], [22, 59.6, -23.2, 21.6, 23], [-70, -20, 50.2, 138, 18.7], [-14, 56, 50.8, 132.4, 34]])
+  { box((x0 + x1) / 2, h, (z0 + z1) / 2, x1 - x0 + .5, .7, z1 - z0 + .5, [.16, .15, .16], 0);
+    // snow lips along the parapet tops, slightly overhanging and drifted
+    const cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, wx = x1 - x0 + .62, wz = z1 - z0 + .62;
+    for (const k of SD2) { box(cx, h + .7, cz + k * (wz / 2 - .2), wx, .07, .4, C.snow, 3, 0, .2); box(cx + k * (wx / 2 - .2), h + .7, cz, .4, .07, wz, C.snow, 3, 0, .2); } }
+  // far buildings: the tops of the city around the square, in haze; red aviation lights on the tallest
+  FAR.forEach((b, i) => { const [x0, z0] = M(b[0], b[2]), [x1, z1] = M(b[1], b[3]), h = b[4] * 4; bld(x0, x1, z0, z1, 0, h, b[5] === 0 ? C.brick : b[5] === 1 ? C.glassB : C.conc, b[5] === 2 ? 0 : b[5] === 0 ? 2 : 1, 60 + i); box((x0 + x1) / 2, h, (z0 + z1) / 2, x1 - x0 + .4, .6, z1 - z0 + .4, [.14, .13, .14], 0); if (h > 60) spr((x0 + x1) / 2, h + 1.2, (z0 + z1) / 2, 1.2, C.redB, 0, 3); if (b[5] === 2) for (let y = 3.2; y < h; y += 3.2) box((x0 + x1) / 2, y - .2, (z0 + z1) / 2, x1 - x0 + .3, .3, z1 - z0 + .3, [.4, .39, .38], 0); });
+  seed(77); for (let i = 0; i < 110; i++) { const a = rnd() * TAU, r = 130 + rnd() * 300, x = cos(a) * r, z = sin(a) * r * .9; if (abs(z - ST.z) < 14 || (abs(x) < 110 && abs(z) < 140)) continue; const w2 = 14 + rnd() * 22, d2 = 12 + rnd() * 20, h = 9 + rnd() * 18; bld(x - w2 / 2, x + w2 / 2, z - d2 / 2, z + d2 / 2, -1, h, rnd() < .6 ? C.brick : C.conc, 2, 200 + i); }
+  for (let i = 0; i < 22; i++) { const a = i / 22 * TAU, r = 240 + (i % 3) * 60; bld(cos(a) * r - 15, cos(a) * r + 15, sin(a) * r - 15, sin(a) * r + 15, -1, 26 + (i * 37 % 60), C.glassB, 1, 90 + i); box(cos(a) * r, -1, sin(a) * r, 46, 9, 40, C.brick, 2, 0, 0, 0, 0); }
+
+  // ---- interiors ----
+  // Centergy One lobby: main entrance with turnstile and a single glass door each side, elevators, desk, tree
+  room(-13.6, 14, -38, -23.2, ['S'], [.34, .32, .31], 17, C.plasterC, C.warm2, 2, (x0, x1, z0, z1) => {
+    for (let i = 0; i < 4; i++) { const [ex] = LOBBY_ELEV[i]; box(ex, 0, z0 + .05, 1.8, 2.9, .08, [.2, .2, .22], 63); box(ex, 0, z0 + .2, .03, 2.4, .02, C.dark, 50); box(ex + 1.2, 1.1, z0 + .1, .14, .3, .04, C.brass, 58); box(ex + 1.2, 1.2, z0 + .13, .05, .05, .02, C.amber, 54, 0, 0, 2); box(ex, 2.8, z0 + .12, .5, .12, .04, C.amber, 54, 0, 0, 2); }
+    box((x0 + x1) / 2, GF - .265, (z0 + z1) / 2, x1 - x0 - .5, .01, z1 - z0 - .5, [.3, .27, .24], 50); // darker acoustic ceiling
+    box(x0 + .3, 0, -31, .6, 4.4, 14, [.3, .24, .2], 59); // wood feature wall
+    for (let lx = x0 + 2; lx < x1 - 1; lx += 3.2) for (let lz = z0 + 2; lz < z1 - 1; lz += 3.4) { cyl(lx, GF - .27, lz, .16, .025, C.warm2, 54, 0, 3); spr(lx, GF - .32, lz, .35, C.warm2, 0, .6); spr(lx, .03, lz, .4 + .25 * fract(lx * .37 + lz * .11), C.warm2, 0, .1 + .12 * fract(lx * .53 + lz * .7)); }
+    table(-8, -30.5, 3.6, 1, C.shellW, 1.05); box(-8, 0, -30.5, 3.5, 1, .9, C.walnut, 59); cyl(-9.2, 1.05, -30.4, .12, .04, C.brass, 58); cyl(-9.2, 1.05, -30.4, .02, .45, C.brass, 58); cyl(-9.2, 1.45, -30.4, .16, .14, C.warm2, 54, .4, 1.2); light(-8, 2.2, -29.8, 5, C.warm2, 1.4, 3);
+    R.penguin(-5.5, -29.4, PI / 2 + .3, 0, 0, 1); RING_ON = 1;
+    for (let i = 0; i < 5; i++) { const px = -10.4 + i * 4.15; box(px, 0, z0 + .12, 2.1, 4.3, .14, [.3, .19, .11], 59); for (let k = 0; k < 3; k++) box(px, .4 + k * 1.35, z0 + .2, 2.12, .05, .04, C.brass, 58); }
+    smallTree(10.5, -33.5, 4.2);
+    box(x1 - .3, 0, (z0 + z1) / 2, .3, 4.4, z1 - z0 - 1, [.3, .19, .11], 59); for (let k = 0; k < 7; k++) box(x1 - .48, .3, z0 + 1.6 + k * 1.9, .06, 3.8, .08, C.brass, 58); wreath(x1 - .55, 2.3, (z0 + z1) / 2, PI);
+    for (const [sx, sz] of [[5.2, -32], [-4.4, -33.5]]) { box(sx, 0, sz, 2.4, .42, .8, C.walnut, 59); box(sx, .42, sz - .35, 2.4, .5, .1, C.walnut, 59); box(sx, 0, sz + 1.6, 1, .45, 1, C.granite, 67); sph(sx, .75, sz + 1.6, .9, .7, .9, C.firL, 68); } garland(x0 + .3, z0 + .3, x1 - .3, z0 + .3, 3.9, .3, 1, .6);
+    for (const k of [-1, 1]) { box(k * 9, 0, -26.8, 3, .45, .9, C.walnut, 59); }
+    // battery hand-off rack by the elevators, packs charged and waiting to ride up to the datacenter
+    box(8.5, 0, -37.2, 2.2, 1.8, .7, C.metal, 63); for (let k = 0; k < 6; k++) { box(8.5, .2 + k * .27, -37.05, 1.067, .127, .483, C.alu, 63); box(8.75, .33 + k * .27, -36.82, .28, .01, .03, C.green1, 54, 0, 0, 3); }
+  });
+  // the main entrance: recessed canopy, central revolving turnstile (wings animate), single glass door each side
+  { const z = -23.2;
+    storefront('x', z, -13.6, -4.4, 1, [], 'glass', C.metal); storefront('x', z, 4.4, 14, 1, [], 'glass', C.metal);
+    cyl(0, 0, z, 1.62, .04, C.metal, 13); cyl(0, 2.35, z, 1.66, .35, C.metal, 13); cyl(0, 0, z, .07, 2.4, C.brass, BR);
+    glass(0, .04, z, 3.2, 2.32, 3.2, .04, 0, 1);
+    for (const k of SD2) {
+      const dx = k * 2.75;
+      box(dx - .62, 0, z, .1, 2.7, .2, C.metal, 13); box(dx + .62, 0, z, .1, 2.7, .2, C.metal, 13); box(dx, 2.6, z, 1.34, .14, .2, C.metal, 13);
+      glass(dx, .04, z + .02, 1.1, 2.52, .03, .07); box(dx, .04, z + .02, 1.12, .08, .06, C.metal, 13); box(dx + k * .4, 1.0, z + .1, .05, .6, .05, C.brass, BR);
+      wreath(dx, 1.9, z + .16, -PI / 2);
+      glass(k * 3.8, 2.75, z, 1.2, 1.7, .03, .05); glass(k * 2.75, 2.75, z, 1.2, 1.7, .03, .05);
+    }
+    box(0, 2.75, z, 2.2, .2, .2, C.metal, 13); glass(0, 2.95, z, 3.4, 1.5, .03, .05);
+    box(0, 4.45, z + 1.8, 10, .25, 3.6, C.metal, 13); box(0, 4.42, z + 1.8, 9.6, .02, 3.2, C.warm2, 4, 0, 0, 1.2);
+    box(0, 4.7, z + 3.58, 5, .4, .06, C.gold2, 4, 0, 0, 2.2); // the name band, glowing softly
+    garland(-5, z + 3.62, 5, z + 3.62, 4.3, .35);
+    for (const k of SD2) { cyl(k * 4.6, 0, z + 3.3, .09, 4.45, C.metal, 13); box(k * 6.2, 0, z + 1.6, 1.6, .5, .7, C.granite, 17); smallTree(k * 6.2, z + 1.6, 1.6, 1); }
+    light(0, 4, z + 2, 10, C.warm2, 8);
+  }
+  // TSRB: StudioSquare virtual production studio and gallery facing the square; Christmas Past reading room on 5th
+  room(-33.6, -21.6, -23.2, 0, ['E'], [.12, .12, .14], 17, [.08, .08, .1], C.cool, 4, (x0, x1, z0, z1) => {
+    box(x0 + .35, 0, (z0 + z1) / 2, .2, 4.3, z1 - z0 - 3, C.white, 61); // LED volume wall
+    box((x0 + x1) / 2, 4.2, (z0 + z1) / 2, x1 - x0 - 2, .12, z1 - z0 - 3, C.white, 61);
+    cyl(-26, 0, -12, .5, .1, C.dark, 63); for (let k = 0; k < 3; k++) cyl(-26 + cos(k * 2.1) * .3, 0, -12 + sin(k * 2.1) * .3, .02, 1.5, C.dark, 63, 0, 0, .2);
+    box(-26.2, 1.45, -12, .6, .35, .3, C.dark, 63); cyl(-26.6, 1.5, -12, .1, .35, C.dark, 63, 0, 0, PI / 2, PI / 2);
+    for (const z of [-19, -5]) { cyl(-24, 0, z, .04, 2.4, C.dark, 63); box(-24.2, 2.4, z, .1, .9, .9, C.white, 54, 0, 0, 2.2); light(-24.6, 2.6, z, 7, C.cool, 3); }
+    R.otter(-23.5, -8, PI, 0, 0, 0); garland(x1 - .3, z0 + .3, x1 - .3, z1 - .3, 3.9, .3);
+  });
+  storefront('z', -21.6, -23.2, 0, 1, [-11.6]);
+  room(-33.6, -21.6, 0, 20.8, ['E', 'S'], [.36, .28, .2], 9, C.plaster, C.warm, 6, (x0, x1, z0, z1) => {
+    // the charging alcove: most bots rest at their chargers through the winter night
+    box(x0 + .25, 0, 9, .5, 2.4, 12, C.walnut, 59);
+    RING_ON = 0; const rest = [['penguin', -32.3, 4], ['heron', -32.2, 6.6], ['tortoise', -32, 9.5], ['penguin', -32.3, 12], ['fox', -32, 14], ['beaver', -32.3, 16.5]];
+    for (const [k, x, z] of rest) { box(x0 + .5, 1.3, z, .08, .3, .3, C.brass, 58); spr(x0 + .58, 1.45, z, .14, C.amber, 0, 2); if (k === 'tortoise') R.tortoise(x + .4, z, 0, 0, 0, 1); else if (k === 'heron') R.heron(x, z, 0, 0, 0); else if (k === 'fox') R.fox(x, z, 0, 0, 0, PI, 0, .8); else if (k === 'beaver') R.beaver(x, z, 0, 0, 0, 0); else R.penguin(x, z, 0, 0, 0); } RING_ON = 1;
+    for (const z of [3, 8, 13]) { box(-25.5, 0, z, 1, 1.1, 1, C.cream, 50); sph(-25.5, 1.35, z, .5, .5, .5, [C.redB, C.gold, C.silver][z % 3], 58, 0, .2); }
+    smallTree(-23.6, 17.6, 4.4); garland(x1 - .3, z0 + .3, x1 - .3, z1 - .3, 3.9, .3);
+  });
+  storefront('z', -21.6, 0, 20.8, 1, [10.4]); storefront('x', 20.8, -33.6, -21.6, 1, []);
+  room(-68.4, -33.6, 8.8, 20.8, ['S'], [.3, .22, .16], 9, [.34, .32, .38], C.silverL, 5, (x0, x1, z0, z1) => {
+    for (let x = x0 + 2; x < x1 - 2; x += 3.2) shelf(x, z0 + .4, 2.8, 3.2, 0);
+    box(-51, 0, z0 + .45, 2.6, 1.6, .6, C.stone, 50); box(-51, .2, z0 + .7, 1.4, .9, .1, C.warm, 54, 0, 0, 3); light(-51, 1, z0 + 2, 6, C.warm, 4, 3); box(-51, 1.6, z0 + .45, 3, .12, .8, C.stone, 50);
+    for (const x of [-60, -42]) { chair(x, 15, PI); chair(x + 2, 15, 0); table(x + 1, 15, 1, 1, C.walnut, .55); cyl(x + 1, .55, 15, .05, .25, C.cream, 50); spr(x + 1, .9, 15, .2, C.candle, 2, 2); }
+    garland(x0 + .3, z1 - .4, x1 - .3, z1 - .4, 3.9, .3);
+  });
+  storefront('x', 20.8, -68.4, -33.6, 1, [-58, -44], 'wood');
+  // annex: workspace and cafe facing the square; the Charge Bar battery store on 5th
+  room(22, 34, -23.2, -1, ['W'], [.3, .3, .32], 17, C.plasterC, C.warm2, 5, (x0, x1, z0, z1) => {
+    for (let z = z0 + 3; z < z1 - 2; z += 3.4) for (const x of [26, 30]) { table(x, z, 2.4, 1.1, C.shellW); box(x, .76, z - .3, .6, .4, .04, [.2, .35, .6], 54, 0, 0, 1.2); chair(x, z + .8, -PI / 2); }
+    for (let z = z0 + 2; z < z1; z += 5) { cyl(33, 0, z, .35, .5, C.cream, 50); sph(33, 1.1, z, 1, 1.2, 1, C.green, 50); }
+    garland(x0 + .3, z0 + .3, x0 + .3, z1 - .3, 3.9, .3);
+  });
+  storefront('z', 22, -23.2, -1, -1, [-12]);
+  room(22, 34, -1, 21.6, ['W', 'S'], [.38, .3, .22], 9, [.55, .42, .3], C.warm, 7, (x0, x1, z0, z1) => {
+    box(32.6, 0, 9, 1, 1.1, 12, C.walnut, 59); box(32.6, 1.1, 9, 1.1, .06, 12.2, C.cream, 50);
+    glass(32.3, 1.16, 6, .6, .45, 3, .08); for (let k = 0; k < 8; k++) sph(32.3, 1.25, 4.8 + k * .35, .18, .1, .18, [C.gold, C.redB, C.cream][k % 3], 50);
+    box(33.2, 1.16, 12, .5, .55, .5, C.brass, 58); box(33.6, 0, 9, .2, 3.2, 12, [.3, .2, .14], 59);
+    for (const [x, z] of [[25, 3], [28.5, 3], [25, 8], [28.5, 8], [25, 13], [28.5, 13], [25, 18], [28.5, 18]]) { cyl(x, 0, z, .05, .74, C.iron, 63); cyl(x, .74, z, .42, .04, C.cream, 50); chair(x - .7, z, 0); chair(x + .7, z, PI); spr(x, .95, z, .18, C.candle, 2, 2); cyl(x, .78, z, .03, .12, C.cream, 50); }
+    for (let z = 2; z < 20; z += 3.5) { cyl(30.5, 3.2, z, .01, 1.2, C.dark, 50); sph(30.5, 3.1, z, .35, .3, .35, C.warm2, 54, 0, 2.2); }
+    smallTree(23.3, 19.6, 3.6); garland(x0 + .3, z0 + .3, x0 + .3, z1 - .3, 3.9, .3);
+  });
+  storefront('z', 22, -1, 21.6, -1, [8.5]); storefront('x', 21.6, 22, 34, 1, [28]);
+  room(34, 59.6, 9.6, 21.6, ['S'], [.25, .26, .28], 17, [.2, .22, .25], C.cool, 5, (x0, x1, z0, z1) => {
+    for (let x = 37; x < 57; x += 4.2) { box(x, 0, z0 + .6, 2.2, 2.2, .9, C.metal, 63); for (let k = 0; k < 6; k++) { box(x, .25 + k * .33, z0 + .75, 1.067, .127, .483, C.alu, 63); box(x + .3, .38 + k * .33, z0 + .98, .28, .01, .03, k < 4 ? C.green1 : C.amber, 54, 0, 0, 3); } }
+    table(46, 16, 5, 1.2, C.shellW, 1); for (let k = 0; k < 3; k++) { box(44 + k * 2, 1, 16, 1.067, .127, .483, C.alu, 63); }
+    R.tortoise(56, 18, PI, 0, 0, 1, 0); cyl(57.5, 0, 18, .12, 1.1, C.metal, 63); cyl(57.5, 1.1, 18, .17, .04, C.amber, 54, 0, 2.2);
+    garland(x0 + .3, z1 - .4, x1 - .3, z1 - .4, 3.9, .3);
+  });
+  storefront('x', 21.6, 34, 59.6, 1, [46]);
+  // across 5th: the Christmas Present workshop and feast hall, the hotel lobby with its tall tree in the window
+  room(-14, 22, 50.8, 64.8, ['N'], [.4, .28, .16], 9, [.55, .38, .22], C.gold2, 9, (x0, x1, z0, z1) => {
+    table(0, 58, 18, 1.6, C.walnut); box(0, .76, 58, 17.5, .02, 1.5, C.cream, 50);
+    for (let x = -8.5; x <= 8.5; x += 1.4) { chair(x, 56.6, -PI / 2); chair(x, 59.4, PI / 2); cyl(x, .78, 57.6, .12, .03, C.cream, 50); }
+    for (let x = -8; x <= 8; x += 2) { const k = (x / 2 + 4) | 0; if (k % 3 === 0) { sph(x, .95, 58, .6, .35, .45, [.6, .32, .12], 57); } else if (k % 3 === 1) { for (let j = 0; j < 5; j++) sph(x + (j % 3 - 1) * .15, .86 + (j > 2 ? .12 : 0), 58.2, .14, .14, .14, j & 1 ? C.redB : C.gold, 57); } else { cyl(x, .78, 58, .25, .3, C.brass, 58); sph(x, 1.15, 58, .4, .25, .4, [.7, .5, .25], 57); } cyl(x + 1, .78, 58.4, .03, .25, C.cream, 50); spr(x + 1, 1.12, 58.4, .2, C.candle, 2, 2.2); }
+    for (let x = -12; x < 21; x += 7) { cyl(x, 2.7, 58, .05, 1.8, C.brass, 58); cyl(x, 2.65, 58, .9, .1, C.brass, 58); for (let k = 0; k < 6; k++) spr(x + cos(k) * .85, 2.95, 58 + sin(k) * .85, .2, C.candle, 2, 2.4); light(x, 2.7, 58, 9, C.gold2, 6, 3); }
+    R.penguin(-2.5, 55.3, PI, 0, 0, 1); R.penguin(6.2, 55.2, PI + .5, 0, 0, 2); R.owl(-6.5, .78, 58, PI, 0);
+    box(14, 0, z1 - .5, 3, 2.2, .8, C.stone, 50); box(14, .2, z1 - .9, 1.8, 1.2, .1, C.warm, 54, 0, 0, 3.2); light(14, 1, z1 - 2, 8, C.warm, 6, 3);
+    // the gift workshop: benches, paper rolls, ribbon, stacked presents
+    for (const x of [16, 19.5]) { table(x, 54, 2.6, 1.2, C.wood, .9); for (let k = 0; k < 3; k++) cyl(x - .8 + k * .8, .9, 53.6, .07, .9, [C.redB, C.gold, C.fir][k], 50, 0, 0, PI / 2, 0); }
+    for (let k = 0; k < 12; k++) box(-12 + (k % 4) * .7, (k >> 2) * .45, 63.5 - (k & 1) * .4, .55, .42, .55, [C.redB, C.fir, C.gold, C.cream][k % 4], 50, k * .3);
+    for (let x = x0 + 1; x < x1; x += 3.5) garland(x, z1 - .3, x + 3.5, z1 - .3, 4, .4);
+    garland(x0 + .3, z0 + .5, x1 - .3, z0 + .5, 3.9, .3);
+  });
+  storefront('x', 50.8, -14, 22, -1, [-4, 8]);
+  room(22, 56, 50.8, 64.8, ['N'], [.32, .24, .18], 9, [.5, .4, .3], C.warm, 6, (x0, x1, z0, z1) => {
+    smallTree(40, 53.6, 7.2);
+    table(30, 61, 6, 1.2, C.walnut, 1.05); box(30, 0, 61, 5.8, 1.02, 1.1, C.walnut, 59); box(30, 1.05, 61.3, 1, .6, .04, C.gold2, 54, 0, 0, 1);
+    for (const x of [46, 51]) { box(x, 0, 58, 3, .45, 1, C.redB, 50); box(x, .45, 58.45, 3, .5, .15, C.redB, 50); table(x, 56.5, 1.2, .6, C.walnut, .45); }
+    box(53.5, 0, z1 - .5, 3, 2.4, .8, C.stone, 50); box(53.5, .2, z1 - .9, 1.8, 1.2, .1, C.warm, 54, 0, 0, 3); light(53.5, 1, z1 - 2, 7, C.warm, 5, 3);
+    garland(x0 + .3, z0 + .5, x1 - .3, z0 + .5, 3.9, .3);
+  });
+  storefront('x', 50.8, 22, 56, -1, [30, 44], 'wood');
+  // across 5th, west: the Global Learning Center's toy and book shop and bakery (Christmas Past, silver light)
+  room(-70, -45, 50.2, 62, ['N'], [.3, .22, .16], 9, [.42, .4, .45], C.silverL, 5, (x0, x1, z0, z1) => {
+    for (let x = x0 + 2; x < x1 - 1; x += 3.2) shelf(x, z1 - .4, 2.8, 2.8, PI);
+    table(-60, 56, 4, 2, C.walnut, .8); cylE(-60, .8, 56, 1.6, .03, .8, C.iron, 63); // toy train oval
+    for (let k = 0; k < 4; k++) box(-61.2 + k * .55, .83, 55.2, .45, .3, .3, [C.redB, C.fir, C.gold, C.cream][k], 57);
+    sph(-52, .7, 56, .9, .55, .35, C.cream, 57); box(-52, 0, 56, 1.2, .3, .08, C.walnut, 59); // rocking horse
+    smallTree(-47, 52.6, 3.4); garland(x0 + .3, z0 + .5, x1 - .3, z0 + .5, 3.9, .3);
+  });
+  storefront('x', 50.2, -70, -45, -1, [-57], 'wood');
+  room(-45, -20, 50.2, 62, ['N'], [.42, .34, .26], 17, [.56, .48, .4], C.warm2, 6, (x0, x1, z0, z1) => {
+    box(-32, 0, 55, 14, 1.05, 1, C.walnut, 59); glass(-32, 1.05, 55, 13.8, .5, .9, .08);
+    for (let k = 0; k < 24; k++) sph(-38.5 + k * .55, 1.15, 55, .4, .2, .3, k % 3 ? [.62, .38, .15] : [.8, .6, .35], 57);
+    for (let x = x0 + 2; x < x1 - 1; x += 3) { box(x, 0, z1 - .5, 2.6, 2.6, .6, C.walnut, 59); for (let y = .4; y < 2.6; y += .55) for (let k = 0; k < 4; k++) sph(x - .9 + k * .6, y + .15, z1 - .5, .45, .22, .35, [.65, .4, .16], 57); }
+    garland(x0 + .3, z0 + .5, x1 - .3, z0 + .5, 3.9, .3);
+  });
+  storefront('x', 50.2, -45, -20, -1, [-32]);
+
+  // ---- the square: two rows of trees on each side in flush planters, the great tree, lamps, benches ----
+  for (const x of [-17.2, -11.6, 11.6, 17.2]) for (let z = -17; z <= 16; z += 6.6) { planter(x, z); treeBare(x, z, 1.05, x < 0 && false ? C.silverL : C.warm2); }
+  greatTree();
+  // gift-wrapping table by the tree (the penguins work here)
+  table(7, 7, 2.6, 1.2, C.walnut, .9); for (let k = 0; k < 3; k++) cyl(6 + k * .8, .9, 6.6, .08, 1, [C.redB, C.gold, C.fir][k], 0, 0, 0, PI / 2, 0);
+  for (let k = 0; k < 5; k++) box(6.3 + k * .4, .9, 7.3, .3, .22, .3, [C.redB, C.fir, C.gold, C.cream, C.redB][k], 0, k * .4);
+  for (const x of [-14.4, 14.4]) for (const z of [-13.7, -.5, 12.7]) lampV(x, z);
+  for (const x of [-8.2, 8.2]) for (const z of [-15, 12]) { box(x, 0, z, .5, .44, 2.2, C.granite, 17); box(x, .44, z, .55, .08, 2.2, C.walnut, 9); }
+  // a bird feeder in the east tree row (the beetle bot tends it)
+  cyl(-11.5, 0, 4.3, .04, 1.3, C.iron, 13); box(-11.5, 1.3, 4.3, .5, .12, .5, C.walnut, 9); box(-11.5, 1.42, 4.3, .4, .3, .4, C.wood, 0, 0, 1);
+  // planters of winter pansies by the entrance (the hummingbird drone waters them)
+  for (const x of [-2.6, 2.6]) { box(x - 1.2 * Math.sign(x), 0, -20.2, 1.8, .5, .8, C.granite, 17); for (let k = 0; k < 6; k++) sph(x - 1.2 * Math.sign(x) - .7 + k * .28, .6, -20.2 + (k & 1) * .2 - .1, .2, .12, .2, k % 2 ? [.5, .25, .7] : [.9, .85, .9], 0); }
+  // NW passage between TSRB and Centergy: steps rising north, a lantern-hung arch
+  for (let k = 0; k < 14; k++) box(-17.6, k * .18, -24 - k * .4, 8, .18, .4 + 20 - k * .4, C.granite, 17);
+  for (const k of SD2) cyl(-17.6 + k * 3.6, 0, -23.6, .22, 4.6, C.iron, 13); box(-17.6, 4.5, -23.6, 7.6, .3, .3, C.iron, 13); garland(-21.2, -23.3, -14, -23.3, 4.4, .4);
+  // a wreath on the east wing's corner door
+  storefront('x', -23.12, 14, 22, 1, [18]);
+
+  // ---- 5th Street: Victorian gas lamps, smart LED streetlights, frosted trees, rain gardens, tarped cars, chargers ----
+  for (let x = -102; x < 64; x += 18) { if (x > -24 && x < 22) continue; lampV(x, 25.2, zoneCol(x), x < ZONE.future ? 4 : 9); }
+  for (let x = -97.5; x < 64; x += 18) lampV(x, 47.6, zoneCol(x), x < ZONE.future ? 4 : 9);
+  for (let x = -100; x < 64; x += 30) { lampLED(x, ST.n - .45, 1); if (abs(x + 15 - 8) > 10) lampLED(x + 15, ST.s + .45, -1); }
+  for (let x = -108; x < 64; x += 9) { if (abs(x - 8) < 4) continue; for (const z of [25.4, 47.4]) { planter(x, z, 1.8); const past = x < ZONE.past && x > ZONE.future; treeBare(x, z, past ? 1.35 : .95, past ? C.silverL : C.warm2, past ? 6 : 5, x < ZONE.future ? .6 : 2.2); } }
+  // rain gardens: sunken beds with stepping stones, a little footbridge, ice-edged stream with flowing centre, underlit stone channel
+  const rainG = (x, z) => {
+    for (const k of SD2) { box(x, -.3, z + k * .8, 5.4, .33, .1, C.granite, 17); box(x + k * 2.65, -.3, z, .1, .33, 1.7, C.granite, 17); box(x, -.3, z + k * .5, 5.2, .22, .5, C.soil, 0); box(x, -.3, z + k * .2, 5.2, .22, .26, C.ice, 16, 0, 0, .7); box(x, -.15, z + k * .26, 5.2, .02, .02, C.warm, 4, 0, 0, 1.4); }
+    box(x, -.3, z, 5.2, .18, .5, C.water, 15);
+    for (let k = 0; k < 3; k++) cylE(x - 1.8 + k * .5, -.1, z + (k & 1 ? .45 : -.45), .2, .07, .16, C.stone, 0);
+    box(x + 1.3, -.02, z, .9, .1, 1.7, C.walnut, 9); for (const k of SD2) { box(x + 1.3, .08, z + k * .8, .9, .35, .05, C.iron, 13); garland(x + .85, z + k * .82, x + 1.75, z + k * .82, .45, .05, 0); }
+    for (let k = 0; k < 6; k++) sph(x - 2 + k * .4 + (k & 1) * .1, .05, z + (k & 1 ? .55 : -.55), .3, .35, .3, [.13, .27, .14], 0);
+  };
+  for (const x of [-58.5, -40.5, 13.5, 31.5, 49.5]) rainG(x, 25.4); for (const x of [-49.5, -31.5, 22.5, 40.5]) rainG(x, 47.4);
+  // snowbanks ploughed against the curbs, cleared at the crosswalk and the side streets
+  seed(9); for (let x = -104; x < 62; x += 1.7) for (const zb of [ST.n + .32, ST.s - .32]) { if (abs(x - 8) < 3.5 || abs(x + 80) < 9) continue; const s = .7 + rnd() * .9; sph(x, -.15, zb, s * 1.6, .42 + rnd() * .2, .7 + rnd() * .2, SNOWB, 3); sph(x + .5, -.05, zb + (rnd() - .5) * .2, s * .8, .3, .45, SNOWB, 3); }
+  RING_ON = 0; R.mule(11.6, 28.5, PI, 0, 0, .3); RING_ON = 1; cyl(13.4, 0, 29.05, .1, 1.25, C.metal, 13); cyl(13.4, 1.0, 29.05, .14, .05, C.amber, 4, 0, 2.6); spr(13.4, 1.03, 29.05, .35, C.amber, 0, 1);
+  // parked cars: about 60% under fitted solar covers; charging posts with glowing status rings
+  seed(5); let ci = 0;
+  for (let x = -104; x < 60; x += 6.2) for (const z of [ST.n + 1.15, ST.s - 1.15]) {
+    if (abs(x - 8) < 5 || abs(x + 80) < 10 || rnd() < .3) continue; ci++;
+    const tarp = (ci * 37 % 10) < 6, charging = ci % 3 !== 0;
+    car(x, z, z < ST.z ? PI : 0, 0, ci, tarp ? 1 : 0, charging ? 1 : 0);
+    if (ci % 2 === 0) { const pz = z < ST.z ? ST.n - .2 : ST.s + .2; cyl(x + 2.4, 0, pz, .1, 1.25, C.metal, 13); cyl(x + 2.4, 1.0, pz, .14, .05, charging ? C.green1 : C.amber, 4, 0, 2.6); spr(x + 2.4, 1.03, pz, .35, charging ? C.green1 : C.amber, 0, 1); box(x + 2.4, .6, pz, .12, .2, .14, C.dark, 0);
+      if (x > -30 && x < 50 && ci % 4 === 0) { RING_ON = 0; const bz = z < ST.z ? pz - 1.1 : pz + 1.1; if (ci % 8 === 0) R.courier(x + 3.4, bz, PI, 0, 0, 2, .3); else R.beaver(x + 3.4, bz, PI, 0, 0, 0); RING_ON = 1; } }
+  }
+  // bike-share docks at the corners
+  const dock = (x, z, yaw) => { frame(x, 0, z, yaw); lbox(0, 0, 0, .5, 1.9, .4, C.metal, 13); lbox(.26, 1.2, 0, .02, .5, .32, C.cool, 4, 0, 0, 1.3);
+    for (let k = 1; k <= 5; k++) { lbox(k * .75, 0, -.4, .12, .8, .12, C.metal, 13); for (const w of [-.5, .5]) lcyl(k * .75, .34, w - .03, .33, .05, .33, C.dark, 0, -PI / 2, 0, 0, PI / 2); lbox(k * .75, .62, 0, .06, .06, 1.05, C.bike, 7); lbox(k * .75, .9, .45, .45, .04, .06, C.dark, 0); } };
+  dock(55.6, 25.4, 0); dock(-70, 47.4, 0);
+  // benches with snow along the sidewalks
+  for (const x of [-46, 40]) { box(x, 0, 22.2, 2.2, .45, .55, C.walnut, 9); box(x, .45, 21.95, 2.2, .5, .06, C.walnut, 9); }
+  // Centergy: the tortoise naps watching the charging bays on 5th; an owl keeps night watch on a lamppost
+  R.tortoise(36.5, 27.4, PI / 2, 0, 0, 1); R.owl(-14.4, 4.45, 12.7, -PI / 2, 0, 1); light(-14.4, 4.8, 13.6, 9, C.gold2, 3);
+  R.owl(-24, 23.9, 18, 0, 0, 1); light(-23, 24.2, 18, 12, C.gold2, 3);
+  // otters smoothing the solar tarps
+  R.otter(16.4, 28.5, PI, 0, 0, 0); R.otter(-36.8, 44.3, 0, 0, 0, 0);
+
+  // ---- roofs: green roofs with planters, small trees, solar benches, pollinator beds; solar canopies; chimneys ----
+  const greenRoof = (x0, x1, z0, z1, y0, bots) => { const y = y0 + .4; // sits on the parapet block
+    box((x0 + x1) / 2, y, (z0 + z1) / 2, x1 - x0 - 3, .35, z1 - z0 - 3, [.16, .2, .14], 0);
+    // sedum beds: low evergreen mats, wind-swept clear on top, snow lingering round their edges; winter-red patches
+    seed(x1 * 7 + z1); for (let x = x0 + 4; x < x1 - 4; x += 5.6) for (let z = z0 + 4; z < z1 - 4; z += 5.6) {
+      if (abs(x - (x0 + x1) / 2) < 2.4 || abs(z - (z0 + z1) / 2) < 2.4 || rnd() < .2) continue;
+      box(x, y + .35, z, 4.4 + rnd() * .6, .14, 4.4 + rnd() * .6, rnd() < .25 ? [.3, .15, .11] : [.17 + rnd() * .05, .25, .12], 18, rnd() * .2); if (rnd() < .4) sph(x + (rnd() - .5) * 2, y + .45, z + (rnd() - .5) * 2, 1.4 + rnd() * 1.6, .16, 1 + rnd() * 1.2, C.snow, 3, rnd() * 3); }
+    seed(x0 * 13 + z0); for (let x = x0 + 5; x < x1 - 4; x += 9) for (let z = z0 + 5; z < z1 - 4; z += 10) { if (rnd() < .35) continue; const jx = x + (rnd() - .5) * 3, jz = z + (rnd() - .5) * 3; box(jx, y + .35, jz, 3.2, .5, 1.4, C.walnut, 9, rnd() * .3); for (let k = 0; k < 3; k++) { const s = .6 + rnd() * .3; sph(jx - 1 + k, y + .85 + s * .4, jz, s, s * .8, s, C.firL, 0); } spr(jx, y + 1.6, jz, .5, C.warm, 2, 1.6); }
+    box((x0 + x1) / 2, y + .36, (z0 + z1) / 2, 1.6, .02, z1 - z0 - 6, C.pave, 17); box((x0 + x1) / 2, y + .36, (z0 + z1) / 2, x1 - x0 - 6, .02, 1.6, C.pave, 17);
+    for (let x = x0 + 6; x < x1 - 4; x += 14) { box(x, y + .35, z1 - 3, 2.4, .45, .6, C.walnut, 9); box(x, y + .8, z1 - 3, 2.4, .04, .6, C.tarp, 14); }
+    for (let z = z0 + 3; z < z1 - 3; z += 12) box(x1 - 3, y + .35, z, 1.4, .3, 5, [.25, .2, .15], 0);
+    box(x0 + 4, y, z0 + 4, 4, 3, 3.2, C.brickL, 2, 0, 0, 0, 0); box(x0 + 4, y + 3, z0 + 4, 4.3, .2, 3.5, C.stone, 0); for (let k = 0; k < 2; k++) { const hx = x1 - 5, hz = z0 + 6 + k * 6; box(hx, y, hz, 3, 1.5, 2.4, [.5, .5, .52], 13); cyl(hx, y + 1.5, hz, .55, .3, C.metal, 13); }
+    if (bots) { BY = y + .35; R.tortoise(x0 + 6, z1 - 6, .5, 0, 0, 1, 1); BY = 0; cyl(x0 + 7.4, y + .35, z1 - 6, .12, 1.1, C.metal, 13); cyl(x0 + 7.4, y + 1.45, z1 - 6, .17, .04, C.amber, 4, 0, 2.2); }
+  };
+  const pvRoof = (x0, x1, z0, z1, y0) => { const y = y0 + .7;
+    for (let z = z0 + 3; z < z1 - 3; z += 2.6) for (let x = x0 + 3; x < x1 - 6; x += 6.4) { box(x + 2.8, y, z, 5.8, .5, .08, C.alu, 13); box(x + 2.8, y + .35, z + .2, 6, .05, 1.7, C.tarp, 14, 0, 0, 0, -.45); }
+    for (let k = 0; k < 3; k++) { const hx = x1 - 4 - k * 1.3, hz = z0 + 5 + k * 5.6, hh = 1.2 + k * .5; box(hx, y, hz, 3 + k * .7, hh, 2.6 - k * .3, [.45 - k * .06, .46 - k * .05, .47 - k * .04], 13); cyl(hx - k * .4, y + hh, hz - .5, .5 - k * .08, .25, C.metal, 13); if (k !== 1) cyl(hx + .6, y + hh, hz + .6, .4, .18, C.metal, 13); else box(hx + 1, y + hh, hz, .8, .6, 1.4, C.metal, 13); }
+  };
+  pvRoof(-13.6, 14, -61.6, -23.2, 65.3); pvRoof(14, 60.4, -61.2, -23.2, 56);
+  greenRoof(-68.4, -21.6, -62, 20.8, 23.3, 1); greenRoof(22, 59.6, -23.2, 21.6, 23, 0); greenRoof(-70, -20, 50.2, 138, 18.7, 0); greenRoof(-14, 56, 50.8, 132.4, 34, 0);
+  // solar canopies over the parking deck (behind the hotel)
+  { const [a, b] = M(29.5, 24.6), [c, d] = M(47, 46); for (let x = a + 6; x < c - 4; x += 10) for (let z = b + 6; z < d - 4; z += 8) { cyl(x - 3.5, 18, z, .09, 3.4, C.alu, 13); cyl(x + 3.5, 18, z, .09, 3.4, C.alu, 13); box(x, 21.3, z, 9, .1, 6, C.tarp, 14, 0, 0, 0, .2); spr(x, 21, z, 1.2, C.led, 0, .3); spr(x, 18.9, z + 2.2, .3, C.green1, 0, 2); if (z < b + 30) { CARY = 18.15; for (const k of SD2) car(x + k * 2.4, z, PI / 2, 0, (x * 3 + z + k) & 3, 0, 0); CARY = 0; } } }
+  for (const [x, y, z] of [[-58, 23.3, 12], [40, 34, 66], [-40, 18.7, 70]]) { box(x, y, z, 1.4, 3.2, 1.4, C.brickL, 0); box(x, y + 3.2, z, 1.6, .25, 1.6, C.stone, 0); for (let k = 0; k < 6; k++) spr(x, y + 3.6, z, 1.4, [.16, .15, .17], 3, 1); }
+
+  // ---- Christmas Past: silvery glow over the oldest trees and stone lanterns ----
+  for (const [x, z] of [[-30, 25.4], [-48, 25.4], [-66, 25.4], [-84, 25.4], [-40, 47.4], [-62, 47.4]]) {
+    const lx = x + 3.5; cyl(lx, 0, z - .9, .32, .55, C.stone, 17, .2); box(lx, .55, z - .9, .55, .6, .55, C.stone, 17); box(lx, .7, z - .9, .3, .3, .56, C.silverL, 4, 0, 0, 1.8); box(lx, 1.15, z - .9, .9, .3, .9, C.stone, 17, 0, .8);
+    spr(lx, .85, z - .9, .5, C.silverL, 2, 1.5); spr(x, 6, z, 6, C.silverL, 0, .16); light(x, 5, z, 15, C.silverL, 9); light(x, 9, z, 12, C.silverL, 5);
+  }
+  // ---- Christmas Yet to Come: the quiet misty west edge, dim, fog-wrapped ----
+  for (let x = -112; x > -200; x -= 9) for (const z of [25.4, 47.4]) treeBare(x, z, 1.2 + .2 * sin(x), C.futureL, 4, .5);
+  for (const x of [-118, -150]) { box(x, 0, 22.5, 2, .45, .5, C.walnut, 9); lampV(x + 3, 22.6, C.futureL, 2.5); }
+
+  // ---- the lantern path, winding through the whole scene, coloured by spirit ----
+  const paths = [
+    [[-170, 23.4], [-120, 23.5], [-90, 23.3], [-60, 23.6], [-36, 23.4], [-20, 23.5], [-8.5, 19], [-8, 8], [-7.5, -4], [-4.5, -12], [-1.2, -18.6]],
+    [[1.2, -18.6], [4.5, -12], [7.5, -4], [8, 8], [8.5, 19], [9, 23.8], [30, 23.6], [62, 23.6]],
+    [[-170, 48.8], [-120, 48.8], [-80, 49], [-40, 48.8], [-10, 48.9], [8, 48.9], [40, 48.9], [62, 48.8]],
+  ];
+  for (const P of paths) {
+    const pts = trail(P, 2.3);
+    pts.forEach(([x, z], i) => {
+      if (i % 1) return; const c = zoneCol(x), dim = x < ZONE.future ? .45 : 1;
+      box(x, 0, z, .24, .05, .24, C.iron, 13); box(x, .05, z, .16, .26, .16, c, 4, 0, .1, 1.7 * dim); box(x, .31, z, .26, .12, .26, C.iron, 13, 0, 1);
+      spr(x, .22, z, .55, c, 2, 1.1 * dim); if (i % 7 === 3) light(x, .6, z, 6, c, 2.2 * dim, 1);
+    });
+  }
+  // faint bot footprints on the snowy cobbles and sidewalks
+  for (const [Rt, gap] of [[BOT.otter, .5], [BOT.fire, .9], [BOT.reindeer, .7], [BOT.mule, .7]]) for (let d = 0; d < Rt.len; d += gap) { const p = along(Rt, d); for (const k of SD2) box(p.x - p.dz * k * .14 + p.dx * k * .12, .005, p.z + p.dx * k * .14 + p.dz * k * .12, .14, .012, .1, [.5, .56, .68], 16, atan2(-p.dz, p.dx)); }
+  // falling snow (animated in the vertex shader around the camera)
+  seed(3); for (let k = 0; k < 4200; k++) { const s = rnd(); spr(rnd(), rnd(), rnd(), .018 + s * s * .07, [.6, .63, .72], 1, 1); }
+  for (let k = 0; k < 3; k++) if (SK.n[k] >= SK.cap[k]) console.warn('static sink ' + k + ' full');
+  const cut = (s, k) => s.f[k].subarray(0, s.n[k] * 16);
+  return { shapes: [0, 1, 2].map(k => cut(SK, k)), glass: [0, 1, 2].map(k => cut(GL, k)), sprites: SP.f.subarray(0, SP.n * 8), lights: LT.f.subarray(0, LT.n * 8), kinds: LT.k.subarray(0, LT.n) };
+}
+
+// ---- 50-audio.js ----
+// Sound, made as it plays by one audio worklet (after Heritage Grove's): winter wind, a low city hum, the rain-garden
+// streams, soft bot chirps and servo whirs, sleigh bells near the polar bear, an owl now and then, and the carol
+// "God Rest Ye Merry Gentlemen" (public domain) on soft bells over a warm pad. The page sets a few numbers each frame.
+const AU = { ctx: null, node: null, on: true, p: null, started: false };
+const WORKLET = `
+class CH extends AudioWorkletProcessor {
+  static get parameterDescriptors() { return ['wind', 'water', 'bots', 'bells', 'music', 'vol'].map(name => ({ name, defaultValue: 0, minValue: 0, maxValue: 1, automationRate: 'k-rate' })); }
+  constructor() {
+    super(); this.s = 7777; this.t = 0; this.w1 = 0; this.w2 = 0; this.b1 = 0; this.b2 = 0; this.h1 = 0; this.h2 = 0; this.gust = 0; this.vol = 0;
+    this.dr = new Float32Array(24); this.cp = 0; this.ct = 1; this.cf = 0; this.ce = 1; this.cd = .1; this.cpz = 0; this.cpan = .5;
+    this.jt = 0; this.jn = 0; this.jf = new Float32Array(12); this.ja = new Float32Array(12); this.jp = new Float32Array(12); this.jk = 0; this.ot = 9; this.oe = 1;
+    this.vf = new Float32Array(8); this.va = new Float32Array(8); this.vp = new Float32Array(8); this.vd = new Float32Array(8); this.vn = 0; this.beat = 0; this.step = 0;
+    this.pp = new Float32Array(3); this.iv = [0, 3, 7]; this.pa = 0; this.chord = 0;
+    this.dl = new Float32Array(32768); this.dr2 = new Float32Array(32768); this.di = 0;
+    // God Rest Ye Merry Gentlemen, in semitones above A3 (C sharp minor), -1 a rest, with a bass root per bar
+    this.carol = [4,4,11,11,9,7,6,4,2,4,6,7,9,11,-1,-1,4,4,11,11,9,7,6,4,2,4,6,7,9,11,-1,-1,11,12,9,11,12,14,16,11,9,7,4,6,7,9,-1,-1,7,9,11,12,9,11,7,6,4,-1,-1,-1];
+    this.roots = [4, 4, 9, 11, 4, 4, 9, 11, 9, 4, 9, 11, 4, 9, 11, 4];
+  }
+  r() { let s = this.s; s ^= s << 13; s ^= s >>> 17; s ^= s << 5; this.s = s; return (s >>> 0) / 4294967296; }
+  note(semi, amp, dec) { const i = this.vn = (this.vn + 1) % 8; this.vf[i] = 220 * Math.pow(2, semi / 12) * 6.2831853 / sampleRate; this.va[i] = amp; this.vd[i] = dec; this.vp[i] = 0; }
+  process(inp, out, p) {
+    const L = out[0][0], R = out[0][1] || L, n = L.length, sr = sampleRate, wind = p.wind[0], water = p.water[0], bots = p.bots[0], bells = p.bells[0], music = p.music[0], vt = p.vol[0];
+    for (let i = 0; i < n; i++) {
+      this.vol += (vt - this.vol) * .0004;
+      const x = this.r() * 2 - 1, x2 = this.r() * 2 - 1, t = this.t += 1 / sr;
+      this.gust += ((.5 + .5 * Math.sin(t * .19) * Math.sin(t * .063 + 1)) - this.gust) * .00005;
+      const k = .01 + .028 * this.gust; this.w1 += (x - this.w1) * k; this.w2 += (this.w1 - this.w2) * k;
+      let l = this.w2 * wind * (1.4 + 2.6 * this.gust), r = l * .9;
+      // city hum: a deep rumble with slow swells of distant traffic
+      this.h1 += (x2 - this.h1) * .004; this.h2 += (this.h1 - this.h2) * .004; const hum = this.h2 * (2.2 + Math.sin(t * .05) * .8) * .5; l += hum; r += hum;
+      // rain-garden streams: hiss and small ringing drops
+      this.b1 += (x2 - this.b1) * .28; this.b2 += (this.b1 - this.b2) * .035; let wa = (this.b1 - this.b2) * .12;
+      if (this.r() < 20 / sr * (.3 + water)) { const j = (this.cp = (this.cp + 1) % 8) * 3; this.dr[j] = (600 + 1500 * this.r() * this.r()) * 6.2831853 / sr; this.dr[j + 1] = .05 + .08 * this.r(); this.dr[j + 2] = 0; }
+      for (let j = 0; j < 24; j += 3) if (this.dr[j + 1] > .0005) { this.dr[j + 2] += this.dr[j]; this.dr[j] *= 1.00012; wa += Math.sin(this.dr[j + 2]) * this.dr[j + 1]; this.dr[j + 1] *= .9984; }
+      l += wa * water; r += wa * water * .85;
+      // bots: two-tone chirps and short servo whirs
+      if ((this.ct -= 1 / sr) < 0) { this.ct = .5 + 3 * this.r(); this.cf = (900 + 900 * this.r()) * 6.2831853 / sr; this.ce = 0; this.cd = .06 + .1 * this.r(); this.cpan = this.r(); }
+      if (this.ce < this.cd) { this.ce += 1 / sr; const u = this.ce / this.cd; this.cpz += this.cf * (u < .5 ? 1 : 1.26); const s = Math.sin(this.cpz) * Math.sin(u * 3.14159) * .035 * bots; l += s * (1 - this.cpan); r += s * this.cpan; }
+      // sleigh bells: jingles in a trotting rhythm
+      if ((this.jt -= 1 / sr) < 0) { this.jt = .21 + (this.jn++ % 4 === 3 ? .2 : 0); for (let q = 0; q < 3; q++) { const j = this.jk = (this.jk + 1) % 12; this.jf[j] = (2600 + 2400 * this.r()) * 6.2831853 / sr; this.ja[j] = .03 * (.5 + this.r()); } }
+      let jb = 0; for (let j = 0; j < 12; j++) if (this.ja[j] > .0003) { this.jp[j] += this.jf[j]; jb += Math.sin(this.jp[j]) * Math.sin(this.jp[j] * 1.41) * this.ja[j]; this.ja[j] *= .9993; }
+      l += jb * bells; r += jb * bells * .8;
+      // an owl, now and then
+      if ((this.ot -= 1 / sr) < 0) { this.ot = 14 + 12 * this.r(); this.oe = 0; }
+      if (this.oe < 1.4) { this.oe += 1 / sr; const u = this.oe, env = (u < .35 ? Math.sin(u / .35 * 3.14159) : u > .55 && u < 1.3 ? Math.sin((u - .55) / .75 * 3.14159) : 0); const o = Math.sin(t * 6.2831853 * (370 - u * 25)) * env * .02 * bots; l += o * .6; r += o; }
+      // music: the carol on soft bells, a pad on the bar's root
+      if ((this.beat -= 1 / sr) < 0) {
+        const m = this.carol[this.step % this.carol.length]; this.beat = .52;
+        if (this.step % 4 === 0) { const root = this.roots[(this.step / 4 | 0) % this.roots.length]; this.chord = root; this.note(root - 24, .05, .99998); }
+        if (m >= 0) this.note(m, .085, .99993); this.step++;
+      }
+      let mu = 0; for (let j = 0; j < 8; j++) if (this.va[j] > .0004) { this.vp[j] += this.vf[j]; mu += (Math.sin(this.vp[j]) + .25 * Math.sin(this.vp[j] * 2.76) * this.va[j] * 6 + .12 * Math.sin(this.vp[j] * 5.4)) * this.va[j]; this.va[j] *= this.vd[j]; }
+      for (let q = 0; q < 3; q++) { const f = 110 * Math.pow(2, (this.chord + this.iv[q]) / 12); this.pp[q] += f * 6.2831853 / sr; mu += Math.sin(this.pp[q]) * Math.sin(this.pp[q] * .5 + t) * .012; }
+      mu *= music; const di = this.di = (this.di + 1) & 32767, e1 = this.dl[(di + 32768 - 15000) & 32767], e2 = this.dr2[(di + 32768 - 21000) & 32767];
+      this.dl[di] = mu + e2 * .42; this.dr2[di] = mu + e1 * .42;
+      L[i] = (l + mu + e1 * .45) * this.vol; R[i] = (r + mu + e2 * .45) * this.vol;
+    }
+    return true;
+  }
+}
+registerProcessor('ch', CH);`;
+async function audioStart() {
+  if (AU.started) { if (AU.ctx && AU.on) AU.ctx.resume(); return; }
+  AU.started = true;
+  try {
+    const ctx = AU.ctx = new AudioContext(), url = URL.createObjectURL(new Blob([WORKLET], { type: 'text/javascript' }));
+    await ctx.audioWorklet.addModule(url); URL.revokeObjectURL(url);
+    AU.node = new AudioWorkletNode(ctx, 'ch', { numberOfInputs: 0, outputChannelCount: [2] }); AU.node.connect(ctx.destination);
+    AU.p = {}; for (const k of ['wind', 'water', 'bots', 'bells', 'music', 'vol']) AU.p[k] = AU.node.parameters.get(k);
+    if (!AU.on) ctx.suspend();
+  } catch (e) { console.warn('sound is off: ' + e.message); }
+}
+function audioToggle() { AU.on = !AU.on; if (AU.ctx) AU.on ? AU.ctx.resume() : AU.ctx.suspend(); if (!AU.started && AU.on) audioStart(); return AU.on; }
+// how loud each part is from where the camera stands
+function stepAudio(cam, bear, botNear) {
+  const p = AU.p; if (!p) return;
+  let dw = 99; for (let i = 0; i < RAIN.length; i++) dw = min(dw, hypot(cam.x - RAIN[i][0], cam.z - RAIN[i][1]));
+  const h = max(0, cam.y - 2);
+  p.water.value = nearA(dw + h) * .9; p.wind.value = min(1, .3 + h * .012); p.bots.value = min(1, .2 + nearA(botNear) * .8);
+  p.bells.value = nearA(hypot(cam.x - bear.x, cam.z - bear.z) * .6 + h) * .8; p.music.value = .7; p.vol.value = AU.on ? .85 : 0;
+}
+const RAIN = [[-58.5, 25.4], [-40.5, 25.4], [13.5, 25.4], [31.5, 25.4], [49.5, 25.4], [-49.5, 47.4], [-31.5, 47.4], [22.5, 47.4], [40.5, 47.4]];
+function nearA(d) { return 1 / (1 + d * d * .015); }
+
+// ---- 60-app.js ----
+// The page: controls, viewpoints, the 20-second tour, the menu and stats, light flicker, and the bench hooks.
+const ENV = {
+  sun: [-.999, .012, .03], sunc: [.7, .45, .34, 1.5], top: [.006, .018, .06, 1], hor: [.05, .075, .12, 0], fog: [.026, .028, .056, .0016],
+  moon: [.42, .5, -.76, .22], zone: [ZONE.future, 3, 1, .6], gr: [.2, .18, .4, 1],
+};
+{ const s = ENV.sun, l = hypot(s[0], s[1], s[2]); s[0] /= l; s[1] /= l; s[2] /= l; const m = ENV.moon, k = hypot(m[0], m[1], m[2]); m[0] /= k; m[1] /= k; m[2] /= k; }
+const POSES = [
+  { name: 'Across 5th Street', x: 8, y: 5.4, z: 44.8, yaw: -.12, pitch: -.1, fov: 1.1 },
+  { name: 'Into the afterglow', x: 18.5, y: 1.9, z: 27.6, yaw: -PI / 2 + .02, pitch: .045, fov: 1.0 },
+  { name: 'The great tree', x: 6.6, y: 1.6, z: 19.6, yaw: -.25, pitch: .2, fov: 1.15 },
+  { name: 'Centergy One lobby', x: -12.4, y: 1.7, z: -30, yaw: 1.5, pitch: -.02, fov: 1.15 },
+  { name: 'Christmas Present', x: 4, y: 1.75, z: 46.2, yaw: PI + .35, pitch: -.02, fov: 1.05 },
+  { name: 'Three Spirits from above', x: 62, y: 52, z: 38, yaw: -1.13, pitch: -.6, fov: 1.05 },
+];
+// tour keys: time, x, y, z, yaw, pitch
+const TOUR = [[0, 30, 24, 37, -1.3, -.42], [4, 14, 20, 42, -.2, -.5], [8, 8, 3.8, 14, -.3, .16], [11, -6, 2.2, -12, .35, .06], [13.5, 0, 1.8, -29, .7, 0], [16, 6, 5, 8, 2.6, -.05], [20, 28, 1.9, 36.4, 4.73, .05]];
+const TOUR_LEN = 20;
+const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, fov: 1.1 };
+function tourAt(u) {
+  u = clamp(u, 0, TOUR_LEN - 1e-4); let i = 0; while (i < TOUR.length - 2 && TOUR[i + 1][0] <= u) i++;
+  const a = TOUR[max(0, i - 1)], b = TOUR[i], c = TOUR[i + 1], d = TOUR[min(TOUR.length - 1, i + 2)], t = (u - b[0]) / (c[0] - b[0]), s = t * t * (3 - 2 * t) * .35 + t * .65;
+  const cr = k => { const t2 = s * s, t3 = t2 * s; return .5 * (2 * b[k] + (-a[k] + c[k]) * s + (2 * a[k] - 5 * b[k] + 4 * c[k] - d[k]) * t2 + (-a[k] + 3 * b[k] - 3 * c[k] + d[k]) * t3); };
+  cam.x = cr(1); cam.y = cr(2); cam.z = cr(3); cam.yaw = cr(4); cam.pitch = cr(5); cam.fov = 1.1;
+}
+const setPose = i => { const p = POSES[i]; cam.x = p.x; cam.y = p.y; cam.z = p.z; cam.yaw = p.yaw; cam.pitch = p.pitch; cam.fov = p.fov; };
+// ---- state ----
+const S = { t: 0, tour: -1, menu: true, started: false, stats: false, keys: new Set(), frozen: false, last: 0, fps: 0, ms: 0, frames: 0, acc: 0, bench: null };
+let GPU, LB0, LK, LM, DS, DSP, NI = 0;
+const $ = id => document.getElementById(id);
+async function main() {
+  const cv = $('c'), msg = $('msg');
+  GPU = await makeRenderer(cv, msg); if (!GPU) { $('menu').hidden = true; return; }
+  setupBots(); const W0 = buildWorld(); LB0 = GPU.setStatic(W0).slice(); LK = W0.kinds; LM = new Float32Array(LB0.length);
+  NI = W0.shapes.reduce((s, a) => s + a.length / 16, 0) + W0.glass.reduce((s, a) => s + a.length / 16, 0);
+  DS = sink(GPU.DCAP, true); DSP = { f: new Float32Array(GPU.SDCAP * 8), n: 0 };
+  const q = new URLSearchParams(location.search);
+  setPose(0); resize(); addEventListener('resize', resize);
+  wireInput(cv); requestAnimationFrame(loop);
+  window.CH = API; document.body.classList.add('ready');
+  if (q.has('pose')) { setPose(+q.get('pose') - 1); hideMenu(); }
+}
+function resize() {
+  const q = new URLSearchParams(location.search), dpr = min(2, devicePixelRatio || 1);
+  GPU.size(+q.get('w') || innerWidth * dpr, +q.get('h') || innerHeight * dpr);
+}
+// ---- per-frame ----
+const FR = { db: null, dn: null, ds: null, dsn: 0, dl: null, dln: 0, lights: null };
+function renderFrame(t) {
+  const sk = SK, sp = SP; SK = DS; SP = DSP; DS.n[0] = DS.n[1] = DS.n[2] = 0; DSP.n = 0;
+  drawBots(t);
+  SK = sk; SP = sp;
+  // gas flames flicker, candles flicker more, smart LED streetlights brighten as bots or cars pass
+  for (let i = 0, n = LK.length; i < n; i++) {
+    const o = i * 8; let m = 1; const k = LK[i];
+    if (k === 1) m = 1 + .07 * sin(t * 13 + i * 1.7) + .05 * sin(t * 31 + i * 3.1);
+    else if (k === 3) m = 1 + .14 * sin(t * 9 + i) + .08 * sin(t * 23 + i * 2.3);
+    else if (k === 2) { let pr = 0; const x = LB0[o], z = LB0[o + 2]; for (let j = 0; j < DYN.mn; j++) { const d = hypot(DYN.movers[j * 2] - x, DYN.movers[j * 2 + 1] - z); pr = max(pr, 1 - clamp((d - 4) / 16, 0, 1)); } m = .5 + .7 * pr; }
+    LM[o] = LB0[o]; LM[o + 1] = LB0[o + 1]; LM[o + 2] = LB0[o + 2]; LM[o + 3] = LB0[o + 3]; LM[o + 4] = LB0[o + 4]; LM[o + 5] = LB0[o + 5]; LM[o + 6] = LB0[o + 6]; LM[o + 7] = LB0[o + 7] * m;
+  }
+  let ind = 0; if (cam.y < 6) for (let i = 0; i < ROOMS.length; i++) { const r = ROOMS[i]; if (cam.x > r[0] && cam.x < r[1] && cam.z > r[2] && cam.z < r[3]) { ind = 1; break; } } ENV.indoor = ind;
+  FR.db = DS.f[0]; FR.dn = DS.n; FR.ds = DSP.f; FR.dsn = DSP.n; FR.dl = DYN.lights; FR.dln = DYN.ln; FR.lights = LM;
+  GPU.render(cam, ENV, t, FR);
+}
+const fwd = { x: 0, z: 0 };
+function move(dt) {
+  const k = S.keys, sp = (k.has('ShiftLeft') || k.has('ShiftRight') ? 14 : 4) * dt;
+  let f = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0), s = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0), u = (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0);
+  f += TOUCH.f; s += TOUCH.s;
+  if (f || s || u) { if (S.tour >= 0) S.tour = -1; const cy = cos(cam.yaw), sy = sin(cam.yaw); cam.x += (sy * f + cy * s) * sp; cam.z += (-cy * f + sy * s) * sp; cam.y = clamp(cam.y + u * sp, .5, 220); }
+}
+function loop(now) {
+  requestAnimationFrame(loop);
+  const dt = S.last ? min(.1, (now - S.last) / 1000) : 1 / 60; S.last = now;
+  if (S.frozen) return;
+  S.t += dt;
+  if (S.tour >= 0) { S.tour += dt; if (S.tour >= TOUR_LEN) { S.tour = -1; } else tourAt(S.tour); } else move(dt);
+  if (S.menu && !S.started) { cam.yaw = POSES[0].yaw + sin(S.t * .05) * .08; }
+  const c0 = performance.now(); renderFrame(S.t); const cpu = performance.now() - c0;
+  stepAudio(cam, DYN.bear, botNear());
+  if (S.bench) S.bench.push(dt * 1000, cpu);
+  S.frames++; S.acc += dt; if (S.acc > .25) { S.fps = S.frames / S.acc; S.ms = S.acc / S.frames * 1000; S.frames = 0; S.acc = 0; if (S.stats) stats(cpu); }
+}
+function botNear() { let d = 99; for (let j = 0; j < DYN.mn; j++) d = min(d, hypot(DYN.movers[j * 2] - cam.x, DYN.movers[j * 2 + 1] - cam.z)); return d; }
+function stats(cpu) {
+  const mem = performance.memory ? (performance.memory.usedJSHeapSize / 1048576).toFixed(1) + ' MB' : 'n/a';
+  $('hud').textContent = `${S.fps.toFixed(0)} fps · frame ${S.ms.toFixed(2)} ms · CPU ${cpu.toFixed(2)} ms · GPU ${GPU.ts ? GPU.gpuMs.toFixed(2) + ' ms' : 'n/a'}\n${GPU.W}×${GPU.H} · ${GPU.draws} draws · ${NI + DS.n[0] + DS.n[1] + DS.n[2]} instances · ${LK.length} lights · heap ${mem}`;
+}
+// ---- input ----
+const TOUCH = { f: 0, s: 0, pts: new Map() };
+function wireInput(cv) {
+  addEventListener('keydown', e => {
+    if (e.code === 'Escape') { if (!document.pointerLockElement) { if (S.menu && S.started) hideMenu(); else showMenu(); } return; }
+    if (e.repeat) return; S.keys.add(e.code);
+    if (/^Digit[1-6]$/.test(e.code)) { setPose(+e.code[5] - 1); S.tour = -1; if (S.menu) hideMenu(); }
+    else if (e.code === 'KeyT') toggleTour();
+    else if (e.code === 'KeyM') setSound(!AU.on);
+    else if (e.code === 'KeyH') setStats(!S.stats);
+  });
+  addEventListener('keyup', e => S.keys.delete(e.code));
+  addEventListener('blur', () => S.keys.clear());
+  cv.addEventListener('click', () => { if (!S.menu && !document.pointerLockElement && matchMedia('(pointer: fine)').matches) lockPointer(cv); });
+  document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && S.started && !S.frozen && !S.menuNoShow) showMenu(); S.menuNoShow = false; });
+  // mouse look: pointer lock when the browser allows it, otherwise drag with the left button
+  cv.addEventListener('mousedown', e => { if (e.button === 0) S.drag = true; });
+  addEventListener('mouseup', () => { S.drag = false; });
+  addEventListener('mousemove', e => { if (document.pointerLockElement === cv || (S.drag && !S.menu)) look(e.movementX, e.movementY); });
+  cv.addEventListener('touchstart', e => { e.preventDefault(); for (const t of e.changedTouches) TOUCH.pts.set(t.identifier, [t.clientX, t.clientY]); }, { passive: false });
+  cv.addEventListener('touchmove', e => {
+    e.preventDefault(); const n = TOUCH.pts.size; let dx = 0, dy = 0;
+    for (const t of e.changedTouches) { const p = TOUCH.pts.get(t.identifier); if (!p) continue; dx += t.clientX - p[0]; dy += t.clientY - p[1]; p[0] = t.clientX; p[1] = t.clientY; }
+    if (n === 1) look(dx * 1.6, dy * 1.6); else { TOUCH.f = clamp(-dy * .08, -1, 1); TOUCH.s = clamp(dx * .08, -1, 1); if (S.tour >= 0) S.tour = -1; }
+  }, { passive: false });
+  const end = e => { for (const t of e.changedTouches) TOUCH.pts.delete(t.identifier); if (TOUCH.pts.size < 2) { TOUCH.f = 0; TOUCH.s = 0; } };
+  cv.addEventListener('touchend', end); cv.addEventListener('touchcancel', end);
+  document.querySelectorAll('[data-pose]').forEach(b => b.addEventListener('click', () => { setPose(+b.dataset.pose - 1); S.tour = -1; hideMenu(); }));
+  $('start').addEventListener('click', () => { hideMenu(); if (matchMedia('(pointer: fine)').matches) lockPointer(cv); });
+  $('tourB').addEventListener('click', () => { hideMenu(); S.tour = 0; });
+  $('soundB').addEventListener('click', () => setSound(!AU.on));
+  $('statsB').addEventListener('click', () => setStats(!S.stats));
+  $('tbT').addEventListener('click', toggleTour); $('tbM').addEventListener('click', showMenu);
+}
+function lockPointer(cv) { try { const p = cv.requestPointerLock && cv.requestPointerLock(); if (p && p.catch) p.catch(() => {}); } catch (e) { /* drag to look instead */ } }
+function look(dx, dy) { cam.yaw += dx * .0022; cam.pitch = clamp(cam.pitch - dy * .0022, -1.45, 1.45); if (S.tour >= 0) S.tour = -1; }
+function toggleTour() { if (S.tour >= 0) S.tour = -1; else { S.tour = 0; if (S.menu) hideMenu(); } }
+function setSound(on) { if (on !== AU.on) audioToggle(); if (on && !AU.started) audioStart(); $('soundB').textContent = 'Sound: ' + (AU.on ? 'on' : 'off'); }
+function setStats(on) { S.stats = on; $('hud').hidden = !on; $('statsB').textContent = 'Stats: ' + (on ? 'on' : 'off'); GPU.wantGpu = on || !!S.bench; if (on) stats(0); }
+function showMenu() { S.menu = true; $('menu').hidden = false; $('start').textContent = S.started ? 'Resume' : 'Start'; }
+function hideMenu() { S.menu = false; $('menu').hidden = true; if (!S.started) { S.started = true; audioStart(); } }
+// ---- bench and picture hooks ----
+const API = {
+  get cam() { return cam; }, get state() { return { t: S.t, tour: S.tour, menu: S.menu, stats: S.stats, sound: AU.on, started: S.started, pointer: !!document.pointerLockElement, gpu: GPU.ts }; },
+  poses: POSES.length, pose: i => POSES[i], setPose, tourAt,
+  shot(o = {}) {
+    S.frozen = true; if (o.w) GPU.size(o.w, o.h);
+    if (o.cam) Object.assign(cam, o.cam); else if (o.tour !== undefined) tourAt(o.tour); else if (o.pose) setPose(o.pose - 1);
+    renderFrame(o.t ?? 24); return $('c').toDataURL(o.type || 'image/png', o.q);
+  },
+  resume() { S.frozen = false; resize(); },
+  hideMenu, showMenu,
+  // run the scripted tour and collect frame and GPU times
+  bench(sec = TOUR_LEN) {
+    return new Promise(res => {
+      const N = 20000, ft = new Float32Array(N), ct = new Float32Array(N), gt = new Float32Array(N); let n = 0, g = 0;
+      GPU.onGpu = d => { if (g < N) gt[g++] = d; }; S.bench = { push(f, c) { if (n < N) { ft[n] = f; ct[n++] = c; } } }; GPU.wantGpu = true;
+      hideMenu(); S.frozen = false; S.tour = 0; S.last = 0; const t0 = performance.now();
+      const done = () => {
+        if (performance.now() - t0 < sec * 1000 + 200) { setTimeout(done, 100); return; }
+        S.bench = null; GPU.onGpu = null; GPU.wantGpu = S.stats;
+        const st = (a, k) => { const s = Array.from(a.subarray(1, k)).sort((x, y) => x - y), m = s.reduce((x, y) => x + y, 0) / max(1, s.length); return { n: s.length, avg: +m.toFixed(3), p50: +(s[floor(s.length * .5)] || 0).toFixed(3), p99: +(s[floor(s.length * .99)] || 0).toFixed(3), max: +(s[s.length - 1] || 0).toFixed(3) }; };
+        const over = Array.from(ft.subarray(1, n)).filter(v => v > 16.7).length;
+        res({ frame: st(ft, n), cpu: st(ct, n), gpu: g ? st(gt, g) : null, framesOver16_7ms: over, w: GPU.W, h: GPU.H });
+      };
+      setTimeout(done, sec * 1000);
+    });
+  },
+};
+main();
+
+})();</script>
+</body>
+</html>

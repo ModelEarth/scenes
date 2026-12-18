@@ -1,0 +1,65 @@
+{
+  "seconds": 20.1,
+  "heapStartMB": 10.37,
+  "heapEndMB": 10.71,
+  "heapGrowthKBperSec": 2205.6,
+  "collectionsSeen": 43,
+  "topAllocationSites": [
+    {
+      "site": "ke index.html?w=1280&h=720:223:31990",
+      "KB": 5650.2
+    },
+    {
+      "site": "o2 index.html?w=1280&h=720:223:31310",
+      "KB": 4572.8
+    },
+    {
+      "site": "bear index.html?w=1280&h=720:223:19126",
+      "KB": 2874
+    },
+    {
+      "site": "courier index.html?w=1280&h=720:223:22703",
+      "KB": 2722.1
+    },
+    {
+      "site": "reindeer index.html?w=1280&h=720:223:16597",
+      "KB": 2449.2
+    },
+    {
+      "site": "fox index.html?w=1280&h=720:223:18049",
+      "KB": 2404.9
+    },
+    {
+      "site": "g1 index.html?w=1280&h=720:223:8357",
+      "KB": 2310.3
+    },
+    {
+      "site": "firefly index.html?w=1280&h=720:223:21335",
+      "KB": 2296.8
+    },
+    {
+      "site": "_2 index.html?w=1280&h=720:223:28125",
+      "KB": 2239.3
+    },
+    {
+      "site": "mule index.html?w=1280&h=720:223:22200",
+      "KB": 2060.6
+    },
+    {
+      "site": "$2 index.html?w=1280&h=720:223:30618",
+      "KB": 2012.5
+    },
+    {
+      "site": "k0 index.html?w=1280&h=720:223:15966",
+      "KB": 1947
+    },
+    {
+      "site": "penguin index.html?w=1280&h=720:223:17495",
+      "KB": 1940
+    },
+    {
+      "site": "harvester index.html?w=1280&h=720:223:23798",
+      "KB": 1786.9
+    }
+  ]
+}

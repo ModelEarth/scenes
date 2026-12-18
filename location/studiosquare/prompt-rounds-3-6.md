@@ -1,0 +1,8 @@
+# More critic rounds (3 to 6)
+
+The full render is done, and its critic reviews are in the report folder (critic-round*.md and critic-final.md). Run 4 more visual critic rounds to add realism, the way prompt.md describes: each round renders the poses and the fly-through strip, a fresh critic subagent reviews ONLY those images, and you make one pass of fixes from its review. Start by fixing what report/critic-final.md left open. Number the new rounds 3 to 6: save each round's images in report/round<N> and its review as report/critic-round<N>.md. After the last round, refresh report/final, report/critic-final.md and the performance, memory, controls and size checks. Also make these changes: Solar tarps: drape them directly over the parked cars like fitted car covers, following the hood, roof and trunk and hanging down the sides, in parking lots and along streets. Remove the posts and flat panels from the tarps everywhere except the top level of the parking deck, where solar canopies on slim masts stay.; Cars: give them realistic body shapes with wheel arches, visible wheels and tires, bevels, windshields and side windows, headlights and taillights, as report/critic-final.md asks. Follow prompt.md for everything else.
+
+## Described changes
+
+Solar tarps: drape them directly over the parked cars like fitted car covers, following the hood, roof and trunk and hanging down the sides, in parking lots and along streets. Remove the posts and flat panels from the tarps everywhere except the top level of the parking deck, where solar canopies on slim masts stay.
+Cars: give them realistic body shapes with wheel arches, visible wheels and tires, bevels, windshields and side windows, headlights and taillights, as report/critic-final.md asks.
