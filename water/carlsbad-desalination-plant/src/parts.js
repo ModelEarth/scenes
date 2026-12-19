@@ -68,7 +68,7 @@ const PARTS = [
     view: [-620, 60, 120, -300, 0, 20], live: ["seaSal"], about: "The diluted brine mixes into the sea west of the jetties.", note: "Natural salinity at Scripps Pier: 33.42 to 33.66 ppt (monthly means, 2005 to 2025).", specs: [["Natural salinity", "33.42 to 33.66 ppt", "order"]] },
   { id: "blvd", name: "Carlsbad Boulevard", stage: "Surroundings", color: "#d8dde0", basis: "mapped", at: [-110, -30], tag: [-118, -48, 4], pick: [-100, 0, 6, 120],
     view: [-280, 30, -160, -196, 2, -40], live: ["traffic"], about: "The coast highway (California 101), a primary road along the beach, crossing the discharge channel on a bridge.", note: "Mapped from OpenStreetMap at its class and an estimated width.", specs: [["Class", "Primary road", "osm"]] },
-  { id: "rail", name: "San Diego Subdivision", stage: "Surroundings", color: "#c9a27a", basis: "mapped", at: [110, -60], tag: [112, -62, 6], pick: [110, -60, 12, 80],
+  { id: "rail", name: "San Diego Subdivision", stage: "Surroundings", color: "#c9a27a", basis: "mapped", at: [99, -62], tag: [101, -64, 6], pick: [100, -60, 12, 80],
     view: [330, 80, -280, 210, 0, -100], live: ["trains"], about: "The coastal rail line used by commuter, intercity and freight trains. Interstate 5 crosses the lagoon's eastern end beyond the map.", note: "Mapped from OpenStreetMap.", specs: [["Line", "San Diego Subdivision", "osm"]] },
   { id: "encina", name: "Encina Generating Station (former)", stage: "Surroundings", color: "#b8ad94", basis: "mapped", at: [10, 90], tag: [10, 92, 5], pick: [20, 90, 60, 35],
     view: [140, 150, 380, 20, 0, 170], live: [], about: "The power plant that shared this site. The desalination plant first used its intake. It stopped generating on December 11, 2018, and the aerial shows the site after demolition.", note: "Its grounds are mapped.", specs: [["Stopped generating", "December 11, 2018", "order"]] },
@@ -103,13 +103,15 @@ const FLOWS = [
     pts: [[84, 104], [96, 76], [100, 56], [90, 40], [80, 30]], hidden: "Drawn as an overhead line; the real feed may be underground. Illustrative.",
     about: "Power for the high-pressure pumps and the rest of the plant, drawn from the switchyard to the south.", specs: [] },
   { id: "traffic", name: "Carlsbad Boulevard traffic", color: "#e9eef2", kind: "traffic", key: "traffic", unit: "veh/h", from: "blvd", to: "blvd", after: [], paths: ["systems"], y: 1.4,
-    pts: [[-184, -125], [-122, -52], [-98, 0], [-88, 36], [-75, 63], [-55, 109], [-49, 125]], about: "Commuting, beach trips and errands along the coast highway, both ways. The volume follows the time of day.", specs: [] },
+    // midway between the two mapped carriageways (site.js uses it for the street lamps too)
+    pts: [[-158.5, -125], [-142.5, -90], [-125, -52], [-110.4, -20], [-101.4, 0], [-96, 12], [-84.9, 36], [-78.4, 50], [-73.4, 61], [-61.1, 88], [-52.3, 109], [-46.3, 125]], about: "Commuting, beach trips and errands along the coast highway, both ways. The volume follows the time of day.", specs: [] },
   { id: "deliv", name: "Chemical deliveries", color: "#ff9f3a", kind: "traffic", key: "trucks", unit: "trucks/day", from: "blvd", to: "pretreat", after: [], paths: ["systems"], y: 1.6,
     // follows the mapped service roads (OSM ways 607605536, 607605537, 607605541, 738542006, 765872598, 765895770) from the Boulevard to the east side of pretreatment
     pts: [[-75.58, 62.56], [-70.86, 60.19], [-67.75, 59.03], [-64.21, 57.7], [-58.78, 55.67], [-54.78, 53.76], [-41.57, 47.44], [-36.81, 45.32], [-33.49, 43.93], [-24.59, 40.17], [-20.53, 38.46], [-15.79, 38.51], [-10.99, 40.83], [-4.19, 49.15], [-0.41, 54.91], [4.68, 57.97], [9.21, 63.04], [19.56, 59.88], [70.83, 35.66], [77.37, 34.71], [84.22, 32.46], [91.45, 29.51], [112.98, 20.71], [116.77, 18.75], [112.01, 7.22], [96.4, -30]],
     hidden: "Drawn just above the service roads it follows.", about: "A delivery truck brings ferric sulfate, polymer, minerals and chlorine in from Carlsbad Boulevard along the plant's service roads to pretreatment.", specs: [] },
   { id: "train", name: "Trains", color: "#c9a27a", kind: "transit", key: "trains", unit: "trains/h", from: "rail", to: "rail", after: [], paths: ["systems"], y: 1.8,
-    pts: [[57, -125], [92, -40], [128, 30]], about: "Commuter, intercity and freight trains on the coastal line.", specs: [] },
+    // midway between the two mapped main tracks
+    pts: [[71.3, -125], [107.4, -42.6], [128, 6.2]], about: "Commuter, intercity and freight trains on the coastal line. The train crosses the whole landscape, 7.4 km, southbound on the west track and northbound on the east one.", hidden: "The train runs at 80 mph on the scene's own time, more often than the trains an hour given here.", specs: [["Speed limit", "90 mph, freight 55", "osm"]] },
   { id: "data", name: "Control network", color: "#b28cff", kind: "data", key: "online", unit: "links", from: "ro", to: "pumps", after: [], paths: ["systems"], y: 3,
     pts: [[74, 22], [56, 36], [20, 52], [-6, 56], [-30, 42], [-50, 26]], about: "Fiber from the control room to the intake and dilution pumps carries their readings and commands.", specs: [] },
   { id: "money", name: "Payments for the water", color: "#9be87a", kind: "money", key: "money", unit: "$/day", from: "product", to: "product", after: [], paths: ["systems"], y: 5,

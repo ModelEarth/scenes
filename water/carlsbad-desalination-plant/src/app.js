@@ -11,10 +11,13 @@
   const query = new URLSearchParams(location.search), BENCH = query.has("bench"), SHOT = query.has("shot");
 
   // ================= state =================
+  // the time now at the plant, on the Pacific Coast, wherever the visitor is: the time of day the scene starts at (the test renders keep to one time)
+  function nowHour() { const p = Object.fromEntries(new Intl.DateTimeFormat("en-US", { timeZone: "America/Los_Angeles", hour: "2-digit", minute: "2-digit", hourCycle: "h23" }).formatToParts(new Date()).map((q) => [q.type, +q.value])); return (p.hour % 24) + p.minute / 60; }
   const S = {
-    legShut: innerWidth < 820, set: Object.assign({}, MODEL.DOC), scenario: "baseline", sel: null, view: "3d", pathway: "all", tech: true, design: "built",
-    hour: +(query.get("hour") ?? 22.17), wind: 3, cloud: 0.25, playing: false, flowsPaused: false, cut: false, turn: false, m: MODEL.run(MODEL.DOC),
+    legShut: true, legAuto: false, set: Object.assign({}, MODEL.DOC), scenario: "baseline", sel: null, view: "3d", pathway: "all", tech: true, design: "built",
+    hour: +(query.get("hour") ?? (query.has("shot") || query.has("bench") ? 22.17 : nowHour())), wind: 3, cloud: 0.25, playing: false, flowsPaused: false, cut: false, turn: false, m: MODEL.run(MODEL.DOC),
   };
+  S.m = MODEL.run(Object.assign({}, S.set, { hour: S.hour }));
   const listeners = [];
   const changed = (what) => { for (const f of listeners) f(what); };
   function recompute() { S.m = MODEL.run(Object.assign({}, S.set, { hour: S.hour })); changed("model"); }
@@ -39,16 +42,17 @@
   const VIEWBTNS = [["reset", "Reset view"], ["top", "Top-down"], ["iso", "Isometric"], ["intake", "Intake"], ["hall", "RO hall"], ["outfall", "Outfall"], ["turn", "⟳ Turn"], ["cut", "Cutaway"], ["fp", "First person"], ["tour", "▷ Follow the water"], ["tech", "Technical view"]];
   function viewButtons() { $("#views").innerHTML = VIEWBTNS.map(([k, n]) => `<button class="btn" data-view="${k}" aria-pressed="false">${n}</button>`).join(""); }
   const CHIP = { all: "All", drink: "Drinking water", brine: "Brine", systems: "Systems" };
-  // folded when the visitor folds it, while the 2D map shows, and while a part's panel is open on a screen under 1500 px
+  // Folded at first, to its title and the pathway buttons, with the arrow that opens it to their right. Once opened, it folds
+  // again when the 2D map shows or a part's panel opens on a screen under 1500 px, and the arrow still opens it then (legAuto).
   function legendFold(force) {
-    const lg = $("#legend"), want = S.legShut || S.view === "2d" || (!!S.sel && !S.legAuto && $("#scene").clientWidth < 1500);
+    const lg = $("#legend"), want = S.legShut || (!S.legAuto && (S.view === "2d" || (!!S.sel && $("#scene").clientWidth < 1500)));
     if (force || want !== lg.classList.contains("shut")) { lg.classList.toggle("shut", want); legend(); obstAge = 99; tagsDirty = true; }
   }
   function legend() {
     const L = $("#legend"), shut = L.classList.contains("shut"), sysOpen = $("#sysD")?.open || S.pathway === "systems";
     const row = (f) => `<button class="lrow" data-sel="${f.id}" style="--c:${f.color}"><span class="sw2" style="background:${f.color}"></span><span class="nm">${f.name}</span><b data-amt="${f.id}"></b></button>`;
-    L.innerHTML = `<div class="hd"><span class="eyebrow">Flows · ${sq("sim")}simulated</span><button id="legT" aria-label="${shut ? "Open" : "Fold"} the legend" aria-expanded="${!shut}">${shut ? "+" : "–"}</button></div><div class="bd">
-      <div class="chips" role="group" aria-label="Pathways">${Object.entries(PATHWAYS).map(([k, n]) => `<button data-path="${k}" title="${n}" aria-pressed="${S.pathway === k}">${CHIP[k] || n}</button>`).join("")}</div>
+    L.innerHTML = `<div class="hd" title="Drag to move"><span class="eyebrow" title="Purple marks amounts this page simulates. Nothing is live plant data.">Flows · ${sq("sim")}simulated</span><button class="x" id="legX" aria-label="Close the flows panel" title="Close">✕</button></div>
+      <div class="crow"><div class="chips" role="group" aria-label="Pathways">${Object.entries(PATHWAYS).map(([k, n]) => `<button data-path="${k}" title="${n}" aria-pressed="${S.pathway === k}">${CHIP[k] || n}</button>`).join("")}</div><button id="legT" title="${shut ? "Show" : "Hide"} the amounts and controls" aria-label="${shut ? "Show" : "Hide"} the flows' amounts and controls" aria-expanded="${!shut}"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="${shut ? "M6 9l6 6 6-6" : "M6 15l6-6 6 6"}"/></svg></button></div><div class="bd">
       <div class="lgrp">Water</div>${FLOWS.filter((f) => f.kind === "water").map(row).join("")}
       <details class="fcd" id="sysD"${sysOpen ? " open" : ""}><summary class="lgrp">Power, traffic, data and money</summary>${FLOWS.filter((f) => f.kind !== "water").map(row).join("")}</details>
       <div class="keyn"><div id="kSal"><b></b>ppt discharge (limit 42)</div><div id="kEn"><b></b>kWh per m³</div><div id="kPe"><b></b>people supplied</div></div>
@@ -56,6 +60,33 @@
         <span class="sw" role="group" aria-label="Intake design"><button data-design="built" aria-pressed="${S.design === "built"}">As built, 2024</button><button data-design="design" aria-pressed="${S.design === "design"}">2020 design</button></span></div>
       <details class="fcd"><summary class="lgrp">The process, as a flowchart</summary><div class="fc">${STAGES.map((s, i) => `${i ? '<span class="ar">↓</span>' : ""}<button data-sel="${s.id}" data-fly="1"><em>${s.step}</em>${s.name}</button>`).join("")}</div></details></div>`;
     updateLegend();
+  }
+  // Dragged by its title or any empty part of it (by the title only with a finger, so the rest can scroll), and kept inside the
+  // scene. On small screens it opens as a sheet along the bottom, so there only the folded panel moves. Closing it leaves the
+  // Flows button at its usual place, which brings it back there.
+  let legPos = null;
+  function placeLegend() {
+    const L = $("#legend"), sc = $("#scene"), st = L.style; if (L.hidden) return;
+    if (!legPos || (innerWidth <= 820 && !L.classList.contains("shut"))) { st.left = st.top = st.right = st.bottom = st.width = st.maxHeight = ""; return; }
+    st.width = legPos.w + "px"; st.right = st.bottom = "auto"; st.maxHeight = sc.clientHeight - 16 + "px";
+    st.left = clamp(legPos.x, 8, Math.max(8, sc.clientWidth - L.offsetWidth - 8)) + "px"; st.top = clamp(legPos.y, 8, Math.max(8, sc.clientHeight - L.offsetHeight - 8)) + "px";
+    obstAge = 99; tagsDirty = true;
+  }
+  function closeLegend(on) { legPos = null; placeLegend(); $("#legend").hidden = on; $("#bLeg").hidden = !on; obstAge = 99; tagsDirty = true; $(on ? "#bLeg" : "#legT").focus({ preventScroll: true }); }
+  function dragLegend() {
+    const L = $("#legend"); let d = null;
+    L.addEventListener("pointerdown", (e) => {
+      if (e.button || e.target.closest("button, summary, a, input") || (e.pointerType === "touch" && !e.target.closest(".hd")) || (innerWidth <= 820 && !L.classList.contains("shut"))) return;
+      const b = L.getBoundingClientRect(); if (e.clientX > b.left + L.clientWidth + 1) return; // its scroll bar
+      const s = $("#scene").getBoundingClientRect(); d = { x: e.clientX - b.left + s.left, y: e.clientY - b.top + s.top, w: b.width, sx: e.clientX, sy: e.clientY }; L.setPointerCapture(e.pointerId);
+    });
+    L.addEventListener("pointermove", (e) => {
+      if (!d || (!d.on && Math.hypot(e.clientX - d.sx, e.clientY - d.sy) < 4)) return;
+      d.on = true; L.classList.add("drag"); legPos = { x: e.clientX - d.x, y: e.clientY - d.y, w: d.w }; placeLegend();
+    });
+    const end = () => { if (d && d.on) legPos = { x: L.offsetLeft, y: L.offsetTop, w: d.w }; d = null; L.classList.remove("drag"); };
+    L.addEventListener("pointerup", end); L.addEventListener("pointercancel", end);
+    const ro = new ResizeObserver(placeLegend); ro.observe($("#scene")); ro.observe(L);
   }
   function updateLegend() {
     for (const f of FLOWS) { const b = $(`[data-amt="${f.id}"]`); if (!b) continue; b.innerHTML = f.key === "online" ? "illustrative" : f.kind === "water" ? `${nf(flowAmt(f), 0)}<small>MGD</small>` : fmtU(flowAmt(f), ROW[f.key]?.unit || f.unit).replace(/ (\S+)$/, "<small>$1</small>"); }
@@ -171,7 +202,7 @@
       <p><b>The landscape around.</b> Beyond the mapped site, a 7.2 × 6.4 km area comes from OpenStreetMap (© OpenStreetMap contributors, ODbL): the coastline and the rest of Agua Hedionda Lagoon, land use (neighborhoods, shops, parks, golf, woods, scrub, farms and the flower fields, beaches, wetlands), about 2,000 roads and the rail line, their bridges, and about 2,800 buildings. Ground heights come from the Terrarium elevation tiles (Mapzen / AWS Open Data, from USGS 3DEP and NED) on a 40 m grid. Building heights use OpenStreetMap's height or levels where a building has them (about a dozen do), and otherwise an estimate from its type and footprint: homes 3.4 m to the eaves for one story or 6 m for two, apartments 8.5 m, shops and offices 6.5 m, hotels 10 m, schools 5 m, garages 2.8 m. Homes and apartments get hipped clay-tile or shingle roofs 2 to 3 m high; shops, offices and schools get flat roofs. Trees are placed by land use and kept off roads, buildings and the beach. The bridge carrying Carlsbad Boulevard over the discharge channel is placed from OpenStreetMap's bridge ways; its deck, piers and parapets are illustrative.</p>
       <p><b>From public documents.</b> Which components there are and how the water moves between them, the design flows, the permit's limits, the 2024 intake, the reverse osmosis building's height, and the numbers of pressure vessels, membranes and energy recovery devices (San Diego Water Board, 2020; draft permit R9-2026-0007; San Diego County Water Authority; Pumps &amp; Systems; Coastal Commission, 2008).</p>
       <p><b>Approximate.</b> Where the intake screens, the intake pumps and the dilution pumps are, from the documents' descriptions and the 2020 schematic, which isn't to scale.</p>
-      <p><b>Illustrative.</b> Equipment sizes, shapes and arrangement; pipe routes, which are drawn above the ground so they can be seen; the product water tanks; the heights of the other buildings, estimated from their shadows in the aerial (each estimate is in its panel); trees, reeds, boats, lamps and vehicles; the surf's foam lines; the water drawn over the sand bar the photo shows in the discharge channel; and the power, traffic, rail, data and payment lines. The chemical delivery line and its truck follow the plant's mapped service roads (OpenStreetMap); which roads the trucks really use is assumed.</p>
+      <p><b>Illustrative.</b> Equipment sizes, shapes and arrangement; pipe routes, which are drawn above the ground so they can be seen; the product water tanks; the heights of the other buildings, estimated from their shadows in the aerial (each estimate is in its panel); trees, reeds, boats, lamps and vehicles; the train, which follows the mapped tracks across the whole landscape but runs on the scene's own time, more often than a timetable would; the surf's foam lines; the water drawn over the sand bar the photo shows in the discharge channel; and the power, traffic, rail, data and payment lines. The chemical delivery line and its truck follow the plant's mapped service roads (OpenStreetMap); which roads the trucks really use is assumed.</p>
       <p><b>Simulated.</b> Every changing number comes from a small water, salt and energy balance with stated assumptions. Nothing here is live data from the plant. The draft permit was to be considered on December 9, 2026; check whether it was adopted before calling it a permit.</p>`;
   }
   function compareFig() {
@@ -190,7 +221,7 @@
     S.sel = id || null;
     // a line picked while its pathway chip is off: switch to that line's pathway so it shows at full strength
     const fl = id && findFlow(id); if (fl && !PATH_FLOWS(S.pathway).includes(id)) { S.pathway = fl.paths[0] || "all"; updateLegend(); tagsDirty = true; }
-    info(); legendFold(); fitInfo();
+    if (id) S.legAuto = false; info(); legendFold(); fitInfo();
     for (const b of $$("[data-sel]")) b.classList.toggle("on", b.dataset.sel === S.sel || (S.sel && findPart(S.sel)?.step && STAGES.find((s) => s.id === b.dataset.sel)?.step === findPart(S.sel).step && b.closest("#stages,.fc")));
     for (const t of tagEls) t.el.classList.toggle("on", t.p.id === S.sel);
     map2d.show();
@@ -284,7 +315,7 @@
   let g = null, nav = null, view = null, tagEls = [], meshes = [], flowB = null, bbs = null, G = null, site = null, wide = null, ext2 = null, flowList = [];
   const cam = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0, vx: 0, vy: 0, vz: 0 }, FOV = 0.78; let zoomK = 1;
   const camLook = [0, 0, 0], eye = [0, 0, 0];
-  let lift = 0, liftT = 0, flowT = 0, revealT = 0, simT = 0, last = 0, hover = null, started = false, menuOpen = true;
+  let lift = 0, liftT = 0, flowT = 0, revealT = 0, simT = 0, last = 0, hover = null, menuOpen = false;
   const L = { sun: new Float32Array(4), sunCol: new Float32Array(4), skyTop: new Float32Array(4), skyHor: new Float32Array(4), gnd: new Float32Array(4), fog: new Float32Array(4), moon: new Float32Array(4), desat: 0, stars: 0, night: 0, lamps: 0, wind: 3, cloud: 0.25 };
   const extra = { lift: 0, aerial: 1, sel: new Float32Array(4) };
   // Placing the aerial: the photo (USDA NAIP, north-up, 2048 x 1313 px, re-encoded as WebP) was exported for exactly the map's
@@ -357,7 +388,7 @@
     const sr = $("#scene").getBoundingClientRect(); obstN = 0;
     obst[obstN++] = sr.width - 110; obst[obstN++] = 0; obst[obstN++] = sr.width; obst[obstN++] = 70;
     obst[obstN++] = sr.width - 110; obst[obstN++] = sr.height - 110; obst[obstN++] = sr.width; obst[obstN++] = sr.height;
-    for (const el of $$(".badge, #stages, .rb, #legend, #bl > *, #touchpad, #menu, #controls.onscene")) {
+    for (const el of $$(".badge, .tb, #stages, .rb, #legend, #bLeg, #bl > *, #touchpad, #menu, #controls.onscene")) {
       if (el.hidden || el.offsetParent === null) continue; const r = el.getBoundingClientRect(); if (!r.width || obstN > 44) continue;
       obst[obstN++] = r.left - sr.left - 4; obst[obstN++] = r.top - sr.top - 4; obst[obstN++] = r.right - sr.left + 4; obst[obstN++] = r.bottom - sr.top + 4;
     }
@@ -415,7 +446,7 @@
     for (const t of tagEls) if (t.p.id !== S.sel) n = placeOne(t, W, H, show, nl, n);
   }
   // ---- vehicles: cars on Carlsbad Boulevard, a delivery truck, trains; written into a preallocated buffer each frame
-  const VMAX = 90, vBuf = new Float32Array(VMAX * 2 * 36 * 7), vU = new Uint32Array(vBuf.buffer); let vN = 0, vGPU = null;
+  const VMAX = 200, vBuf = new Float32Array(VMAX * 2 * 36 * 7), vU = new Uint32Array(vBuf.buffer); let vN = 0, vGPU = null;
   const CARCOL = [0xffd8d8d8, 0xff2a2a2e, 0xff8a1f1f, 0xff2f4f8a, 0xffb8b8b8, 0xff3a5a3a, 0xff6a6a6a].map((c) => c >>> 0);
   const FN = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
   function vbox(x, y, z, hx, h, hz, ca, sa, col) {
@@ -437,14 +468,13 @@
   function vehicles(t) {
     vN = 0; glowN = glowStatic;
     const m = S.m, lamps = L.lamps;
-    const lanes = site.lanes;
-    const per = clamp(Math.round(m.traffic / 70), 2, 30);
+    // each direction on its own mapped carriageway, the slower third in its right-hand lane
     for (let dir = 0; dir < 2; dir++) {
-      const tr = lanes[dir], len = tr.len, sp = 14 + dir;
+      const len = site.lanes[dir][0].len, sp = 14 + dir, per = clamp(Math.round(m.traffic / 70 * len / 520), 3, 60);
       for (let i = 0; i < per; i++) {
-        const s = ((i / per) * len + t * sp * (i % 3 === 0 ? 0.92 : 1) + dir * 37) % len, d = dir ? len - s : s;
-        WORLD.along(tr, d, q5); const ca = dir ? -q5[3] : q5[3], sa = dir ? -q5[4] : q5[4];
-        const col = CARCOL[(i * 7 + dir * 3) % CARCOL.length], big = i % 11 === 5;
+        const slow = i % 3 === 0, tr = site.lanes[dir][slow ? 1 : 0];
+        WORLD.along(tr, ((i / per) * tr.len + t * sp * (slow ? 0.92 : 1) + dir * 37) % tr.len, q5); const ca = q5[3], sa = q5[4];
+        const col = CARCOL[(i * 5 + dir * 3) % CARCOL.length], big = i % 11 === 5;
         vbox(q5[0], q5[1] - 0.05, q5[2], big ? 5.5 : 2.3, big ? 3.2 : 0.9, big ? 1.25 : 0.95, ca, sa, col);
         if (!big) vbox(q5[0] - ca * 0.3, q5[1] + 0.85, q5[2] - sa * 0.3, 1.2, 0.6, 0.85, ca, sa, 0xff303438);
         if (lamps > 0.05 && glowN < BB_GLOW_MAX - 2) { glow(q5[0] + ca * 2.4, q5[1] + 0.7, q5[2] + sa * 2.4, 1.6, 1, 0.95, 0.8, 0.8, i); glow(q5[0] - ca * 2.4, q5[1] + 0.7, q5[2] - sa * 2.4, 1.0, 1, 0.15, 0.1, 0.7, i + 50); }
@@ -452,11 +482,30 @@
     }
     // delivery truck on the service roads
     if (m.trucks > 0) { const tr = site.traces.deliv, s = (t * 9) % (tr.len * 2), d = s < tr.len ? s : tr.len * 2 - s; WORLD.along(tr, d, q5); const sg = s < tr.len ? 1 : -1; const gy = G.top(q5[0] / M, q5[2] / M) + 0.6; vbox(q5[0], gy, q5[2], 4.2, 3, 1.25, q5[3] * sg, q5[4] * sg, 0xffe8e8e0); vbox(q5[0] + q5[3] * sg * 5.2, gy, q5[2] + q5[4] * sg * 5.2, 1.1, 2.6, 1.2, q5[3] * sg, q5[4] * sg, 0xff2f6fa8); }
-    // a train every 60 ÷ (trains an hour) minutes of clock time
-    const per2 = 60 / Math.max(0.5, m.trains), ph = ((S.hour * 60) % per2) / per2, tr = site.rail;
-    if (tr && ph < 0.35) { const head = (ph / 0.35) * (tr.len + 140) - 70; for (let k = 0; k < 5; k++) { const d = head - k * 27; if (d < 0 || d > tr.len) continue; WORLD.along(tr, d, q5); vbox(q5[0], q5[1] + 0.3, q5[2], 12.5, 4.2, 1.6, q5[3], q5[4], k === 0 ? 0xff2a5cb0 : 0xffb8bcc0); if (k === 0 && lamps > 0.05 && glowN < BB_GLOW_MAX) glow(q5[0] + q5[3] * 12.8, q5[1] + 2.2, q5[2] + q5[4] * 12.8, 3, 1, 0.95, 0.8, 1, 3); } }
+    trainRun(clamp(t - trainT, 0, 0.1), m.trains, lamps); trainT = t;
     g.device.queue.writeBuffer(vGPU.buf, 0, vBuf, 0, vN);
     vGPU.count = vN / 7;
+  }
+  // The train crosses the whole landscape, edge to edge, on the mapped main tracks: south on the west track, then north on the
+  // east one, as US double track usually runs. It moves by the scene's time, so it runs while the clock is paused too. After each
+  // run it waits a while, longer when the model has fewer trains an hour. A locomotive at the front and a cab car at the back.
+  const COACH = 26, COACHES = 6, TRAIN = { dir: 0, head: 2500, wait: 0 }, qA = [0, 0, 0, 0, 0], qB = [0, 0, 0, 0, 0]; let trainT = 0;
+  function trainRun(dt, perHour, lamps) {
+    const tr = site.rail && site.rail[TRAIN.dir]; if (!tr) return;
+    if (TRAIN.wait > 0) { TRAIN.wait -= dt * perHour / 3; return; }
+    TRAIN.head += dt * 36; // 80 mph, where the limit is 90
+    if (TRAIN.head - COACH * COACHES > tr.len) { TRAIN.dir = 1 - TRAIN.dir; TRAIN.head = 0; TRAIN.wait = 12; return; }
+    for (let k = 0; k < COACHES; k++) {
+      const c = TRAIN.head - COACH * (k + 0.5); if (c < 9 || c > tr.len - 9) continue; // beyond the edge
+      // each car stands on its two ends, so it turns smoothly through the curves; the traces run north to south
+      WORLD.along(tr, TRAIN.dir ? tr.len - c - 9 : c + 9, qA); WORLD.along(tr, TRAIN.dir ? tr.len - c + 9 : c - 9, qB);
+      const dx = qA[0] - qB[0], dz = qA[2] - qB[2], l = Math.hypot(dx, dz) || 1, ca = dx / l, sa = dz / l, x = (qA[0] + qB[0]) / 2, y = (qA[1] + qB[1]) / 2, z = (qA[2] + qB[2]) / 2;
+      const loco = k === 0, end = loco || k === COACHES - 1;
+      vbox(x, y, z, 12, 0.9, 1.1, ca, sa, 0xff2c2c2e); // wheels and underframe
+      vbox(x, y + 0.9, z, 12.6, loco ? 3.4 : 3.7, 1.55, ca, sa, end ? 0xffa85a24 : 0xffc6c2bc);
+      if (!loco) vbox(x, y + 2.5, z, 11.6, 0.9, 1.6, ca, sa, 0x02a0d9ff); // windows, lit after dusk
+      if (loco && glowN < BB_GLOW_MAX) glow(x + ca * 12.9, y + 2.6, z + sa * 12.9, 3, 1, 0.95, 0.8, 0.35 + 0.65 * lamps, 3);
+    }
   }
   // ---- gauges on the parts: how hard each is working, a marker at any limit
   const GAUGE_OF = {};
@@ -555,7 +604,7 @@
     $("#v3").setAttribute("aria-pressed", String(v === "3d")); $("#v2").setAttribute("aria-pressed", String(v === "2d"));
     for (const el of $$(".time, .help, #views")) el.style.visibility = v === "2d" && !g ? "hidden" : "";
     // the map needs the whole width: fold the legend while it shows, and restore it after
-    S.view = v; legendFold();
+    if (v === "2d") S.legAuto = false; S.view = v; legendFold();
     if (v === "2d" && !map2d.svg) map2d.build();
     $("#views").hidden = v === "2d"; $("#caption").hidden = v === "2d" || !!S.sel; $(".time").hidden = v === "2d"; $(".help").hidden = v === "2d";
     tagsDirty = true; changed("view");
@@ -567,9 +616,9 @@
   function technical(on = !S.tech) { S.tech = on; if (flowB) flowB.hide = !on; tagsDirty = true; map2d.show(); viewState(); for (const t of tagEls) if (!on) { t.el.hidden = true; t.vis = false; } }
 
   // ================= sound: soft nature music (a slow pad and kalimba-like notes), surf, wind, birds by day, crickets at
-  // night, and the plant's hum only close to the pumps, kept low =================
+  // night, and the plant's hum only close to the pumps, kept low. Off until the visitor turns it on (M, the speaker button, or the menu) ========
   const audio = (() => {
-    let ac = null, master, muted = false, surf, wind, hum, pad, pl, crick, chord = -1, nextNote = 2, nextBird = 3;
+    let ac = null, master, muted = true, surf, wind, hum, pad, pl, crick, chord = -1, nextNote = 2, nextBird = 3;
     // D major pentatonic: pad chords (D, Bm, G, A) and the notes the plucks choose from
     const CH = [[146.8, 220, 293.7, 370], [123.5, 185, 246.9, 293.7], [98, 146.8, 196, 246.9], [110, 164.8, 220, 277.2]];
     const NOTES = [293.7, 329.6, 370, 440, 493.9, 587.3, 659.3, 740];
@@ -604,7 +653,7 @@
     // called each frame with the scene's clock: the chords (every 12 s), notes and birdsong follow it, so holding the clock holds the music
     function step(t, held) {
       if (!ac) return;
-      if (held) { if (ac.state === "running") ac.suspend(); return; } else if (ac.state === "suspended" && !muted) ac.resume();
+      if (held || muted) { if (ac.state === "running") ac.suspend(); return; } else if (ac.state === "suspended") ac.resume();
       const near = (x, z) => Math.hypot(cam.x - x, cam.z - z);
       const now = ac.currentTime, day = clamp(L.sun[1] * 8 + 0.3, 0, 1), night = L.night;
       surf.gain.setTargetAtTime(0.07 + 0.16 * clamp(1 - (near(-360, 0) - 150) / 900, 0, 1) * (0.6 + 0.4 * Math.sin(t * 0.55)), now, 0.4);
@@ -616,12 +665,24 @@
       if (t >= nextNote) { const i = (Math.random() * NOTES.length) | 0; pluck(NOTES[i], now); if (Math.random() < 0.3) pluck(NOTES[Math.min(NOTES.length - 1, i + 2)], now + 0.18, 0.7); nextNote = t + 1.4 + Math.random() * 2.6; }
       if (t >= nextBird) { if (day > 0.3) bird(now, 0.022 * day); nextBird = t + 3 + Math.random() * 7; }
     }
-    return { start, step, mute(on = !muted) { muted = on; if (master) master.gain.value = muted ? 0 : 0.7; $("#mMute").textContent = muted ? "Sound off" : "Sound on"; $("#mMute").setAttribute("aria-pressed", String(muted)); }, muted: () => muted };
+    return { start, step, mute(on = !muted) { muted = on; if (!muted) start(); if (master) master.gain.value = muted ? 0 : 0.7; $("#mMute").textContent = muted ? "Turn sound on" : "Turn sound off"; const b = $("#bSound"); b.setAttribute("aria-pressed", String(!muted)); b.title = (muted ? "Turn sound on" : "Turn sound off") + " (M)"; }, muted: () => muted };
   })();
 
   // ================= menu =================
-  function hideMenu() { menuOpen = false; $("#menu").hidden = true; document.body.classList.remove("m"); if (!started) { started = true; document.body.classList.add("on"); } }
-  function showMenu() { menuOpen = true; $("#menu").hidden = false; document.body.classList.add("m"); $("#d").focus(); }
+  // hidden at first: the icon under the title panel opens it, as Esc does
+  function hideMenu() { const had = $("#menu").contains(document.activeElement); menuOpen = false; obstAge = 99; tagsDirty = true; $("#menu").hidden = true; $("#bMenu").setAttribute("aria-expanded", "false"); document.body.classList.remove("m"); if (had) $("#bMenu").focus({ preventScroll: true }); }
+  function showMenu() { menuOpen = true; $("#menu").hidden = false; $("#bMenu").setAttribute("aria-expanded", "true"); document.body.classList.add("m"); fitMenu(); $("#d").focus({ preventScroll: true }); }
+  // Under the info button, in the room above what's at the lower left (the caption, or a part's panel): as that room shrinks the
+  // menu gets tighter and wider, and past that its text scrolls. It's never under 180 px, so it can cover a tall panel's top.
+  function fitMenu() {
+    if (!menuOpen) return;
+    const el = $("#menu"), mi = $("#menu .mi"), sc = $("#scene").getBoundingClientRect(), top = $("#bMenu").getBoundingClientRect().bottom - sc.top + 8;
+    const low = Math.min($("#bl").getBoundingClientRect().top - sc.top, sc.height), room = Math.max(180, low - top - 10);
+    el.style.top = top + "px"; el.style.setProperty("--mh", room + "px");
+    for (let k = 1; k > 0.69; k -= 0.05) { el.style.setProperty("--k", k.toFixed(2)); if (mi.scrollHeight + 2 <= room) break; }
+    obstAge = 99; tagsDirty = true;
+  }
+  { const ro = new ResizeObserver(fitMenu); for (const q of ["#scene", "#bl", ".tl"]) ro.observe($(q)); }
 
   // ================= events =================
   function wire() {
@@ -630,7 +691,7 @@
       if (b.dataset.sel && !b.closest("#map2d")) { select(b.dataset.sel === S.sel && b.closest(".ft") === null && !b.dataset.fly ? null : b.dataset.sel, { fly: !!b.dataset.fly || !!b.closest(".ft") }); if (b.closest("#places")) $("#scene").scrollIntoView({ behavior: "smooth" }); return; }
       if (b.dataset.scen) return preset(b.dataset.scen);
       if (b.dataset.path) { S.pathway = b.dataset.path; updateLegend(); map2d.show(); tagsDirty = true; return; }
-      if (b.dataset.design) { S.design = b.dataset.design; for (const m of meshes) if (m.design) m.hide = m.design !== S.design; updateLegend(); info(); places(); return; }
+      if (b.dataset.design) { S.design = b.dataset.design; for (const m of meshes) if (m.design) m.hide = m.design !== S.design; updateLegend(); info(); places(); if (S.design === "design") { if (S.view !== "3d") setView("3d"); fly(VIEWS.intake.pose); } return; } // the 2020 design is a different intake: go and see it (the 2D map draws neither)
       if (b.dataset.h) { S.hour = +b.dataset.h; $("#hour").value = S.hour; clockText(); recompute(); return; }
       if (b.dataset.view) {
         const k = b.dataset.view;
@@ -644,7 +705,9 @@
         case "infoX": return select(null);
         case "v3": return setView("3d");
         case "v2": return setView("2d");
-        case "legT": S.legShut = !$("#legend").classList.contains("shut"); S.legAuto = false; return legendFold(true);
+        case "legX": return closeLegend(true);
+        case "bLeg": return closeLegend(false);
+        case "legT": S.legAuto = $("#legend").classList.contains("shut"); S.legShut = !S.legAuto; legendFold(true); return $("#legT").focus({ preventScroll: true });
         case "fPause": S.flowsPaused = !S.flowsPaused; updateLegend(); map2d.show(); return;
         case "fRestart": restartFlows(); return;
         case "play": S.playing = !S.playing; b.textContent = S.playing ? "❚❚" : "▶"; return;
@@ -656,9 +719,10 @@
           $("#calc").open = true; $("#calc").scrollIntoView({ behavior: "smooth" }); return;
         }
         case "resetBtn": return preset("baseline");
-        case "d": audio.start(); return hideMenu();
-        case "mTour": audio.start(); return tour(true);
-        case "mMute": return audio.mute();
+        case "bMenu": return menuOpen ? hideMenu() : showMenu();
+        case "d": case "menuX": return hideMenu();
+        case "mTour": return tour(true);
+        case "mMute": case "bSound": return audio.mute();
       }
     });
     document.addEventListener("input", (e) => {
@@ -677,7 +741,7 @@
     if (on) $("#legend").classList.add("shut"), legend();
   }
   function preset(k) { const s = MODEL.SCENARIOS[k]; if (!s) return; Object.assign(S.set, s.set); S.scenario = k; scenarios(); recompute(); }
-  function clockText() { for (const c of $$(".time .ch")) { const d = Math.abs(((S.hour - +c.dataset.h + 36) % 24) - 12); c.setAttribute("aria-pressed", String(d > 11.6)); } const h = Math.floor(S.hour) % 24, mm = Math.floor((S.hour % 1) * 60); $("#clk").textContent = String(h).padStart(2, "0") + ":" + String(mm).padStart(2, "0"); }
+  function clockText() { for (const c of $$(".time .ch")) { const d = Math.abs(((S.hour - +c.dataset.h + 36) % 24) - 12); c.setAttribute("aria-pressed", String(d <= 0.5)); } const h = Math.floor(S.hour) % 24, mm = Math.floor((S.hour % 1) * 60); $("#clk").textContent = String(h).padStart(2, "0") + ":" + String(mm).padStart(2, "0"); }
   listeners.push((what) => {
     if (what === "model") { if (tagEls.length) tagGauges(); updateLegend(); updateControls(); story(); updateCalc(); liveRefresh(); }
     if (what === "sel" || what === "model") tagsDirty = true;
@@ -685,7 +749,7 @@
 
   // ================= start =================
   function buildUI() {
-    stagePills(); viewButtons(); legendFold(true); scenarios(); controls(); story(); calcSection(); places(); docs(); compareFig(); clockText(); wire(); viewState();
+    stagePills(); viewButtons(); legendFold(true); scenarios(); controls(); story(); calcSection(); places(); docs(); compareFig(); $("#hour").value = S.hour; clockText(); wire(); dragLegend(); viewState();
   }
   // Everything the GPU holds is made in build3d, so it can be made again when the device is lost (bring3d, lost3d): without
   // that, the 3D model would be gone until the page is reloaded, while the labels and panels carry on.
@@ -718,15 +782,18 @@
     // once on the GPU, the vertex arrays and the painted maps aren't needed in memory any more
     wide.mesh = wide.tex = wide.lights = site.base = site.built = site.design = null;
     vGPU = { buf: gp.device.createBuffer({ size: vBuf.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), count: 0 }; meshes.push(vGPU);
-    site.lanes = [WORLD.trace(WORLD.offset(site.blvd, -1.8), G, 0.15), WORLD.trace(WORLD.offset(site.blvd, 1.8), G, 0.15)];
+    // the cars' lanes, from the mapped one-way carriageways in their direction of travel (OpenStreetMap ways): southbound, then
+    // northbound, a left and a right lane on each. They run on past the mapped site, as far as these ways go.
+    const roadPts = (ids) => ids.reduce((o, id) => o.concat(SITE.roads.find((r) => r.id === id).pts.slice(o.length ? 1 : 0)), []);
+    const onLand = { top: (x, z) => wide.surface(x * M, z * M) };
+    site.lanes = [[436429114, 157272816, 436429098, 436429112, 157272810], [34116874, 1374012470, 34116793, 157272823]].map(roadPts).map((p) => [-1.6, 1.6].map((o) => WORLD.trace(WORLD.offset(p, o), onLand, 0.25)));
     // traffic crosses the discharge channel on the bridge's deck, not down at the water
-    for (const ln of site.lanes) for (const p of ln.P) if (site.onBridge(p[0] / M, p[2] / M)) p[1] = Math.max(p[1], site.bridgeY + 0.15);
-    const railPts = SITE.rail.filter((r) => /San Diego/.test(r.name)).map((r) => r.pts).sort((a, b) => b.length - a.length)[0];
-    site.rail = railPts ? WORLD.trace(railPts.filter((p) => p[0] > -60 && p[0] < 260 && p[1] > -300 && p[1] < 140), G, 0.4) : null;
+    for (const ln of site.lanes.flat()) for (const p of ln.P) if (site.onBridge(p[0] / M, p[2] / M)) p[1] = Math.max(p[1], site.bridgeY + 0.15);
+    site.rail = wide.rail;
     const was = flowList; // after a lost device the lines go on from where they were
     flowList = FLOWS.map((f, i) => Object.assign({}, f, { tr: site.traces[f.id], p: was[i] ? was[i].p : { half: 0.5, speed: 10, gap: 20, alpha: 1, reveal: 0, hi: 0, lift: 0, len: site.traces[f.id].len, col: hex(f.color) } }));
     const fl = WORLD.flowLines(flowList); flowB = { buf: gp.buffer(fl), count: fl.length / 10 };
-    BB_GLOW_MAX = site.lamps.length + wide.glows.length + 200; bbData = new Float32Array((BB_GLOW_MAX + GAUGES.length) * 12);
+    BB_GLOW_MAX = site.lamps.length + wide.glows.length + 320; bbData = new Float32Array((BB_GLOW_MAX + GAUGES.length) * 12);
     glowN = 0; for (const [x, y, z, warm] of site.lamps) glow(x, y, z, warm ? 3.2 : 4, warm ? 0.8 : 0.6, warm ? 0.6 : 0.65, warm ? 0.38 : 0.72, 0.75, x * 0.13 + z * 0.07);
     // street lights through the neighborhoods around (sodium-warm on the main roads)
     for (const [x, y, z, main] of wide.glows) glow(x, y, z, 3.5, 1, main ? 0.72 : 0.82, main ? 0.42 : 0.6, 0.55, x * 0.011 + z * 0.017);
@@ -758,8 +825,22 @@
     makeTags(); tagGauges();
     applyHorizon($("#scene").clientHeight);
     setPose(VIEWS.reset.pose);
-    const keys = { KeyT: (e) => (e.shiftKey ? null : tour()), KeyM: () => audio.mute(), KeyH: () => ($("#stats").hidden = !$("#stats").hidden), Escape: () => (menuOpen ? hideMenu() : showMenu()), KeyV: () => technical() };
-    const opts = { canvas, cam, poses: POSES, speed: 40, fast: 3.5, limit, zoom: (k) => { zoomK = k; }, moved: () => { if (touring) tour(false); flight = null; if (S.turn) { S.turn = false; viewState(); } }, paused: () => menuOpen && !touring, menu: $("#menu"), keys, unlocked: () => {} };
+    const keys = { KeyT: (e) => (e.shiftKey ? null : tour()), KeyM: () => audio.mute(), KeyH: () => ($("#stats").hidden = !$("#stats").hidden), Escape: () => (engaged ? letGo() : menuOpen ? hideMenu() : showMenu()), KeyV: () => technical() };
+    const opts = { canvas, cam, poses: POSES, speed: 40, fast: 3.5, limit, zoom: (k) => { zoomK = k; }, moved: () => { if (touring) tour(false); flight = null; if (S.turn) { S.turn = false; viewState(); } }, paused: () => menuOpen && !touring, menu: $("#menu"), keys, unlocked: () => letGo() };
+    // A click on open ground or water starts mouse look, in which the wheel zooms; the next click anywhere on the scene stops it,
+    // and any turning, tour or flight, and gives the wheel back to the page, so it scrolls on down. The wheel never zooms just
+    // because the scene was clicked once: that would hold the visitor on the scene.
+    let engaged = false;
+    const engage = (on) => { engaged = on; document.body.classList.toggle("look", on); };
+    function letGo() { engage(false); if (document.pointerLockElement === canvas) document.exitPointerLock(); canvas.blur(); }
+    function halt() { const was = touring || S.turn || !!flight; if (touring) tour(false); flight = null; if (S.turn) { S.turn = false; viewState(); } return was; }
+    document.addEventListener("pointerlockchange", () => { if (document.pointerLockElement !== canvas) return; if (engaged || window.SceneHook) engage(true); else document.exitPointerLock(); }); // not if it was let go meanwhile
+    // While the view moves by itself, a click anywhere on the scene stops it, labels included, and does nothing else. It goes by
+    // the press and the release, since a label slides from under the pointer in between, and then no click reaches it.
+    let press = null, swallow = false;
+    $("#scene").addEventListener("pointerdown", (e) => { press = !window.SceneHook && !e.button && !document.pointerLockElement && (touring || S.turn || engaged) && (e.target === canvas || e.target.closest("#tags")) ? [e.clientX, e.clientY] : null; }, true);
+    addEventListener("pointerup", (e) => { const d = press; press = null; if (!d || Math.hypot(e.clientX - d[0], e.clientY - d[1]) > 4) return; halt(); letGo(); swallow = true; setTimeout(() => { swallow = false; }); }, true);
+    addEventListener("click", (e) => { if (swallow) { swallow = false; down = null; e.stopImmediatePropagation(); } }, true);
     // the page's own mouse: a click on a part or line selects it (and doesn't start mouse look); shift-drag moves; the wheel dollies
     let down = null;
     canvas.addEventListener("pointerdown", (e) => { canvas.focus({ preventScroll: true }); down = { x: e.clientX, y: e.clientY, shift: e.shiftKey, id: e.pointerId }; if (e.shiftKey) { e.stopImmediatePropagation(); canvas.setPointerCapture(e.pointerId); } });
@@ -769,11 +850,13 @@
     });
     canvas.addEventListener("pointerup", () => { if (down && down.shift) down = null; });
     canvas.addEventListener("click", (e) => {
-      const d = down; down = null; if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || document.pointerLockElement) return;
+      const d = down; down = null; if (!d || Math.hypot(e.clientX - d.x, e.clientY - d.y) > 4 || menuOpen) return;
+      if (document.pointerLockElement) { halt(); letGo(); e.stopImmediatePropagation(); return; }
       const r = canvas.getBoundingClientRect(), id = pick(e.clientX - r.left, e.clientY - r.top);
-      if (id) { e.stopImmediatePropagation(); select(id); } else if (S.sel) { e.stopImmediatePropagation(); select(null); }
+      if (id) { e.stopImmediatePropagation(); select(id); canvas.blur(); } else if (S.sel || flight) { e.stopImmediatePropagation(); flight = null; select(null); canvas.blur(); }
+      else if (e.detail < 2 && e.pointerType !== "touch" && matchMedia("(pointer: fine)").matches) engage(true); // and scene-nav.js starts mouse look
     });
-    canvas.addEventListener("wheel", (e) => { if (document.pointerLockElement || (document.activeElement !== canvas && !e.ctrlKey)) return; e.preventDefault(); const k = Math.exp(-e.deltaY * 0.0015), cp = Math.cos(cam.pitch); const step = (1 - k) * Math.max(20, cam.y * 1.4); cam.x -= Math.sin(cam.yaw) * cp * step; cam.y -= Math.sin(cam.pitch) * step; cam.z += Math.cos(cam.yaw) * cp * step; limit(cam); opts.moved(); }, { passive: false });
+    canvas.addEventListener("wheel", (e) => { if (window.SceneHook && document.pointerLockElement) return; if (!engaged && !e.ctrlKey) return; e.preventDefault(); e.stopImmediatePropagation(); const k = Math.exp(-e.deltaY * 0.0015), cp = Math.cos(cam.pitch); const step = (1 - k) * Math.max(20, cam.y * 1.4); cam.x -= Math.sin(cam.yaw) * cp * step; cam.y -= Math.sin(cam.pitch) * step; cam.z += Math.cos(cam.yaw) * cp * step; limit(cam); opts.moved(); }, { passive: false });
     nav = window.SceneNav ? SceneNav.start(opts) : fallbackNav(opts);
     // touch: viewpoint buttons
     $("#touchpad").innerHTML = POSES.map((_, i) => `<button class="btn" data-pose="${i}">${i + 1}</button>`).join("");
@@ -863,7 +946,7 @@
     camera: (n) => { if (VIEWS[n]) fly(VIEWS[n].pose); }, tour: (on = true) => tour(!!on), technical: (on = true) => technical(!!on), design: (d) => { const b = $(`[data-design="${d}"]`); if (b) b.click(); },
     get state() { const m = S.m; return JSON.parse(JSON.stringify({ settings: S.set, scenario: S.scenario, selected: S.sel, view: S.view, pathway: S.pathway, technical: S.tech, design: S.design, hour: S.hour, wind: S.wind, cloud: S.cloud, units: { flows: "MGD", salinity: "ppt", pressure: "bar", energy: "kWh/m³", power: "MW", salt: "t/day" }, model: Object.fromEntries(Object.entries(m).filter(([k]) => k !== "in")) })); },
     _bench: () => ({ frames: stats.frames, gpu: stats.gpu, done: !!window.__benchDone, timing: g?.timing }),
-    _pose: (i) => { nav.pose(i); }, _cam: () => ({ x: cam.x, y: cam.y, z: cam.z, yaw: cam.yaw, pitch: cam.pitch }), _frames: () => frameN, _menu: () => menuOpen, _touring: () => touring,
+    _pose: (i) => { nav.pose(i); }, _cam: () => ({ x: cam.x, y: cam.y, z: cam.z, yaw: cam.yaw, pitch: cam.pitch }), _frames: () => frameN, _menu: () => menuOpen, _touring: () => touring, _train: (o) => Object.assign(TRAIN, o), _sound: () => !audio.muted(), _routes: () => ({ rail: site.rail.map((t) => ({ from: [t.P[0][0], t.P[0][2]], to: [t.P[t.P.length - 1][0], t.P[t.P.length - 1][2]] })), lanes: site.lanes.flat().map((t) => t.P.map((p) => [p[0], p[2]])) }),
     _tourAt: (T) => { if (!touring) tour(true); tourHold = true; tourT = T; tourStep(0); }, _shotPose: (p) => { flight = null; touring = false; setCut(false); setPose(p); }, _cut: setCut,
     // for the click checks: where a line's trace points fall on screen (CSS px within the canvas)
     _flowPts: (id) => { const f = flowList.find((x) => x.id === id); if (!f || !view) return []; const W = g.W / devicePixelRatio, H = g.H / devicePixelRatio; return f.tr.P.map((q) => { GPU.project(view.vp, q[0], q[1], q[2], W, H, tmp3); return tmp3[2] > 0 ? [tmp3[0], tmp3[1]] : null; }).filter(Boolean); },

@@ -137,6 +137,36 @@ for (const e of J.elements) {
   if (t.bridge && t.bridge !== "no") bridges.push([k, ...s.flat()]);
   else roads.push([k, ...s.flat()]);
 }
+// ---- the San Diego Subdivision's two main tracks from one edge of the landscape to the other, for the trains: the OpenStreetMap
+// ways in order from north to south (one track north of the lagoon's double track, so both start on it), in decimeters as
+// [x, z, 1 where the stretch to the next point is on a bridge, ...] with each x and z from the one before
+const TRACKS = [
+  [449354057, 26599486, 449354049, 26599485, 26587688, 26587687, 765895769, 827167189, 827167188, 33992495], // west (track 2)
+  [449354057, 26599486, 449354049, 646153420, 449354056, 765895767, 776892183, 827167190, 449354058], // east (track 1)
+];
+const gap = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]);
+const rail = TRACKS.map((ids) => {
+  let L = [];
+  for (const id of ids) {
+    const e = J.elements.find((q) => q.type === "way" && q.id === id); let p = e.geometry.map(P);
+    if (p[0][1] > p[p.length - 1][1]) p.reverse();
+    p = dp(p, 0.3); const br = e.tags.bridge && e.tags.bridge !== "no" ? 1 : 0;
+    if (L.length && gap(L[L.length - 1], p[0]) > 1) throw new Error("rail ways don't join at " + id);
+    if (L.length) L.pop();
+    L = L.concat(p.map((q) => [q[0], q[1], br]));
+  }
+  // cut at the landscape's north and south edges
+  const cut = [];
+  for (let i = 0; i + 1 < L.length; i++) {
+    const a = L[i], b = L[i + 1], at = (z) => { const t = (z - a[1]) / (b[1] - a[1]); return [a[0] + (b[0] - a[0]) * t, z, a[2]]; };
+    if (b[1] <= W.z0 || a[1] >= W.z1) continue;
+    if (!cut.length) cut.push(a[1] < W.z0 ? at(W.z0) : a);
+    cut.push(b[1] > W.z1 ? at(W.z1) : b);
+  }
+  const o = []; let qx = 0, qz = 0;
+  for (const p of cut) { const x = Math.round(p[0] * 10), z = Math.round(p[1] * 10); o.push(x - qx, z - qz, p[2]); qx = x; qz = z; }
+  return o;
+});
 // ---- buildings: heights from OpenStreetMap tags where given; otherwise from type and size (see notes in wide.json)
 const isRes = (x, z) => res.some((p) => inPoly(p, x, z));
 const hash = (n) => { n = Math.imul(n ^ (n >>> 15), 2246822507); n = Math.imul(n ^ (n >>> 13), 3266489909); return ((n ^ (n >>> 16)) >>> 0) / 4294967296; };
@@ -181,7 +211,7 @@ const polyS = encLines(ORDER.flatMap((k, i) => polys[k].map((p) => [i, ...p.flat
 console.log("buildings", bld.length, counts, "roads", roads.length, "bridges", bridges.length);
 const out = {
   note: "Landscape around the mapped site. © OpenStreetMap contributors (ODbL 1.0); ground heights from Terrarium tiles (USGS 3DEP / NED, NOAA). Building heights: OSM height or building:levels tags where present (13 buildings); otherwise by type and footprint: houses 3.4 m to the eaves (one story) or 6 m (two stories, chosen for about 45% of larger houses, as typical of Carlsbad's single-family zones with a 30 ft limit), apartments 8.5 m, offices and shops 6.5 m, hotels 10 m, schools 5 m, garages and sheds 2.8 m; pitched roofs add 2 to 3 m. Roof colors follow the clay tile, shingle and flat-membrane roofs common in coastal north San Diego County.",
-  ext: [W.x0, W.z0, step, cols, rows], dh, coast: rnd(dp(coast, 4)).flat(), polys: polyS, classes: ORDER, roads: roadS, bridges: bridgeS, bld: bs,
+  ext: [W.x0, W.z0, step, cols, rows], dh, coast: rnd(dp(coast, 4)).flat(), polys: polyS, classes: ORDER, roads: roadS, bridges: bridgeS, rail, bld: bs,
 };
 fs.writeFileSync(R + "data/wide.json", JSON.stringify(out));
 const zlib = await import("node:zlib");

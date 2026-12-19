@@ -95,12 +95,13 @@ const SITE_BUILD = (() => {
       if (r.cls === "primary") { strip(base, G, r.pts, 0.25, hex("#e8e4d8"), 0.26, inside, 3); strip(base, G, offset(r.pts, r.w / 2 - 0.4), 0.18, hex("#d8d4c8"), 0.26, inside); strip(base, G, offset(r.pts, -r.w / 2 + 0.4), 0.18, hex("#d8d4c8"), 0.26, inside); }
     }
     for (const r of S.rail) {
+      if (r.name) continue; // the main line crosses the whole landscape: wide.js draws it, here too
       // ballast, ties and two rails
       strip(base, G, r.pts, 4.4, hex("#7a7166"), 0.24, inside);
       strip(base, G, r.pts, 2.8, hex("#5a4c40"), 0.3, inside, 0.9);
       strip(base, G, offset(r.pts, 0.36), 0.14, hex("#c4c8cc"), 0.42, inside); strip(base, G, offset(r.pts, -0.36), 0.14, hex("#c4c8cc"), 0.42, inside);
       // the old power station's spur ends in the yard: a buffer stop at each end, where the track stops
-      if (!r.name) for (const [e, n] of [[0, 1], [r.pts.length - 1, r.pts.length - 2]]) {
+      for (const [e, n] of [[0, 1], [r.pts.length - 1, r.pts.length - 2]]) {
         const p = r.pts[e], q = r.pts[n], an = Math.atan2(q[1] - p[1], q[0] - p[0]), y = G.top(p[0], p[1]) + 0.3;
         base.box(p[0] * M, y, p[1] * M, 0.5, 1.1, 1.3, an, hex("#6b5a48")); // timber and earth stop
         base.box(p[0] * M + Math.cos(an) * 0.55, y + 0.6, p[1] * M + Math.sin(an) * 0.55, 0.06, 0.45, 1.0, an, hex("#d8d4c8")); // white and red face
@@ -247,9 +248,11 @@ const SITE_BUILD = (() => {
       if ((i + j) % 2 === 0) { base.box(x, g, z + 4, 1.6, 2.6, 1.1, 0, hex("#5d6a5c"), hex("#4d584c")); base.cyl(x - 1, g + 2.6, z + 4, 0.14, 1.1, hex("#8a8578"), 6); base.cyl(x + 1, g + 2.6, z + 4, 0.14, 1.1, hex("#8a8578"), 6); }
     }
     // ---- lamps: Carlsbad Boulevard both sides, the plant's floodlights, the parking lot
-    const blvd = [[-184, -125], [-122, -52], [-98, 0], [-88, 36], [-75, 63], [-55, 109], [-49, 125]];
+    const blvd = findFlow("traffic").pts; // midway between the mapped carriageways
+    const near = (L, x, z, d) => { for (let i = 1; i < L.length; i++) { const a = L[i - 1], b = L[i], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[1]) * dz) / (dx * dx + dz * dz || 1))); if (Math.hypot(x - a[0] - dx * t, z - a[1] - dz * t) < d) return true; } return false; };
+    const mainRail = S.rail.filter((r) => r.name).map((r) => r.pts);
     const lampAt = (x, z, h, warm = true) => { if (BRIDGE_ZONE(x, z)) return; const g = G.top(x, z); base.cyl(x * M, g, z * M, 0.12, h, hex("#3c4146"), 5); base.box(x * M, g + h, z * M, 0.5, 0.25, 0.3, 0, hex("#d8d8d0"), hex("#d8d8d0"), 3); lamps.push([x * M, g + h - 0.2, z * M, warm ? 1 : 0]); };
-    for (const side of [-4.6, 4.6]) { const t = trace(offset(blvd, side), G, 0); for (let d = side > 0 ? 0 : 18; d < t.len; d += 36) { const q = WORLD.along(t, d, [0, 0, 0, 0, 0]); lampAt(q[0] / M, q[2] / M, 9); } }
+    for (const side of [-7.3, 7.3]) { const t = trace(offset(blvd, side), G, 0); for (let d = side > 0 ? 0 : 18; d < t.len; d += 36) { const q = WORLD.along(t, d, [0, 0, 0, 0, 0]); if (G(q[0] / M, q[2] / M) > 0.5) lampAt(q[0] / M, q[2] / M, 9); } }
     for (let i = 0; i < S.boundary.length; i++) { const a = S.boundary[i], b = S.boundary[(i + 1) % S.boundary.length], L = Math.hypot(b[0] - a[0], b[1] - a[1]); for (let d = 4; d < L; d += 16) { const t = d / L, x = a[0] + (b[0] - a[0]) * t, z = a[1] + (b[1] - a[1]) * t; lampAt(x, z, 10, false); } }
     for (const [x, z] of [[-20, 10], [0, 12], [-20, 30], [0, 30], [16, 22], [-40, 46], [-74, -18], [-60, 16]]) lampAt(x, z, 8);
     // ---- trees where the aerial is dark green (illustrative shapes), reeds along the lagoon's edges, boats
@@ -265,6 +268,7 @@ const SITE_BUILD = (() => {
         if (BRIDGE_ZONE(x, z)) continue;
         // none on the beach side of the Boulevard (palms only right along it), or on the jetties
         { let bx = null; for (let i = 1; i < blvd.length; i++) { const a = blvd[i - 1], b = blvd[i]; if ((a[1] - z) * (b[1] - z) <= 0 && a[1] !== b[1]) bx = a[0] + (b[0] - a[0]) * (z - a[1]) / (b[1] - a[1]); } if (bx !== null && x < bx - 7) continue; }
+        if (near(blvd, x, z, 7) || mainRail.some((p) => near(p, x, z, 4))) continue; // nor on the road or the tracks
         if (S.jetties.some((j) => inPoly(j, x, z) || j.some((p) => Math.hypot(p[0] - x, p[1] - z) < 6))) continue;
         if (trees.some((t) => Math.hypot(t[0] - x, t[1] - z) < 3)) continue;
         trees.push([x, z]);
@@ -272,7 +276,7 @@ const SITE_BUILD = (() => {
     }
     // the same tree shapes as the landscape around (wide.js): rounded canopies, some Torrey pines, palms along the Boulevard
     for (const [x, z] of trees) {
-      const near = Math.abs(x + 95) < 22 && z > -80 && z < 125, k = near && rnd() < 0.45 ? 2 : rnd() < 0.18 ? 1 : 0;
+      const palms = Math.abs(x + 95) < 22 && z > -80 && z < 125, k = palms && rnd() < 0.45 ? 2 : rnd() < 0.18 ? 1 : 0;
       WIDE_BUILD.tree(base, x * M, G.top(x, z), z * M, k, 0.85 + rnd() * 0.5);
     }
     let reeds = 0;

@@ -22,6 +22,8 @@ async function open(q = "shot") {
 }
 const scene = async (page) => { const r = await page.$eval("#scene", (e) => { const b = e.getBoundingClientRect(); return [b.x, b.y, b.width, b.height]; }); return { x: r[0], y: r[1], width: r[2], height: r[3] }; };
 const settle = (page, n = 20) => page.evaluate((n) => new Promise((res) => { const s = CarlsbadDesal._frames(); const f = () => (CarlsbadDesal._frames() - s >= n ? res() : requestAnimationFrame(f)); f(); }), n);
+// Carlsbad Boulevard's mapped carriageways, in meters
+const SITE_ROADS = () => JSON.parse(fs.readFileSync(new URL("../data/site.json", import.meta.url))).roads.filter((r) => r.cls === "primary").map((r) => r.pts.map((p) => [p[0] * 2, p[1] * 2]));
 const report = {};
 if (!has("bench") && !has("check")) {
   const page = await open("shot");
@@ -80,6 +82,54 @@ if (has("check")) {
   R.selectApi = await page.evaluate(() => { CarlsbadDesal.select("pond"); return CarlsbadDesal.state.selected === "pond" && !document.querySelector("#info").hidden; });
   R.scenarioLowOver = await page.evaluate(() => { CarlsbadDesal.preset("low"); return CarlsbadDesal.state.model.over.dischargeSal; });
   R.map2d = await page.evaluate(() => { CarlsbadDesal.view("2d"); return !document.querySelector("#map2d").hidden && !!document.querySelector("#map2d svg"); });
+  // what AGENTS.md asks for: the first load, a click that stops the scene and lets the page scroll, the train, the highway
+  {
+    const q = await browser.newPage({ viewport: { width: W, height: H + 52 } }), cam2 = () => q.evaluate(() => JSON.stringify(CarlsbadDesal._cam(), (_, v) => (typeof v === "number" ? +v.toFixed(6) : v)));
+    await q.addInitScript(() => { const A = window.AudioContext; window.__ac = 0; window.AudioContext = class extends A { constructor(...a) { super(...a); window.__ac++; } }; });
+    await q.goto(`http://localhost:${port}/index.html`); await q.waitForFunction(() => window.CarlsbadDesal && CarlsbadDesal._frames() > 5, null, { timeout: 60000 });
+    const clock = () => q.evaluate(() => [document.querySelector("#clk").textContent, Math.abs(+document.querySelector("#hour").value - CarlsbadDesal.state.hour) < 0.02, [...document.querySelectorAll(".time .ch[aria-pressed=true]")].map((b) => b.textContent).join()]);
+    const t0 = new Date(new Date().toLocaleString("en-US", { timeZone: "America/Los_Angeles" })), [c, inStep] = await clock(), mins = (+c.slice(0, 2)) * 60 + +c.slice(3), off0 = Math.abs(mins - t0.getHours() * 60 - t0.getMinutes()); R.startsAtCurrentTime = inStep && Math.min(off0, 1440 - off0) <= 2;
+    R.timeButtons = true;
+    for (const [h, want] of [[6.5, "Sunrise"], [7.3, "Sunrise"], [8, ""], [11.6, "Noon"], [12.45, "Noon"], [13, ""], [16, "Sunset"], [16.8, "Sunset"], [22, ""], [23.6, "Midnight"], [0.4, "Midnight"], [1, ""]]) { await q.evaluate((h) => CarlsbadDesal.setWeather({ hour: h }), h); R.timeButtons &&= (await clock())[2] === want; }
+    R.menuHiddenAtFirst = !(await q.isVisible("#menu"));
+    await q.click("#bMenu"); R.iconOpensMenu = await q.isVisible("#menu");
+    R.menuFits = true;
+    for (const h of [1000, 850, 772, 700]) { await q.setViewportSize({ width: W, height: h }); await q.waitForTimeout(250); R.menuFits &&= await q.evaluate(() => { const b = (s) => document.querySelector(s).getBoundingClientRect(), m = b("#menu"), i = b("#bMenu"); return m.top >= i.bottom && m.left === i.left && m.bottom <= b("#caption").top; }); }
+    await q.setViewportSize({ width: W, height: H + 52 }); await q.waitForTimeout(250); await q.click("#menuX"); R.xClosesMenu = !(await q.isVisible("#menu"));
+    for (const k of ["turn", "tour"]) {
+      await q.click(`#views [data-view=${k}]`); await q.waitForTimeout(500); await q.mouse.click(W / 2, 300); await q.waitForTimeout(500);
+      const c = await cam2(); await q.waitForTimeout(300); await q.mouse.wheel(0, 300); await q.waitForTimeout(400);
+      R["clickStops_" + k] = c === (await cam2()) && (await q.evaluate(() => scrollY > 0 && !document.pointerLockElement)); await q.evaluate(() => scrollTo(0, 0)); await q.waitForTimeout(200);
+    }
+    // mouse look on open water, then a click to stop it
+    await q.evaluate(() => { CarlsbadDesal.technical(false); CarlsbadDesal._shotPose([-700, 60, 0, -1700, 0, 0]); }); await q.waitForTimeout(300);
+    await q.mouse.click(W / 2, 420); await q.waitForTimeout(600); const c0 = await cam2(); await q.mouse.wheel(0, 200); await q.waitForTimeout(300); R.wheelZoomsInLook = c0 !== (await cam2());
+    await q.mouse.click(W / 2, 420); await q.waitForTimeout(600); const c1 = await cam2(); await q.mouse.wheel(0, 300); await q.waitForTimeout(400);
+    R.clickEndsLook = c1 === (await cam2()) && (await q.evaluate(() => scrollY > 0 && !document.pointerLockElement));
+    R.soundOffAtFirst = await q.evaluate(() => window.__ac === 0 && !CarlsbadDesal._sound());
+    const snd = () => q.evaluate(() => [CarlsbadDesal._sound(), document.querySelector("#bSound").getAttribute("aria-pressed") === "true", getComputedStyle(document.querySelector("#bSound .off")).display === "none"].join());
+    await q.evaluate(() => scrollTo(0, 0)); const s0 = await snd(); await q.click("#bSound"); const s1 = await snd(); await q.keyboard.press("KeyM"); R.speakerShowsSound = s0 === "false,false,false" && s1 === "true,true,true" && (await snd()) === s0;
+    const folded = () => q.evaluate(() => document.querySelector("#legend .bd").offsetParent === null);
+    const f0 = await folded(); await q.click("#legend [data-path=brine]"); const f1 = await folded(), pw = await q.evaluate(() => CarlsbadDesal.state.pathway); await q.click("#legend [data-path=all]"); await q.click("#legT"); const f2 = await folded(); await q.click("#legT"); const f3 = await folded();
+    await q.evaluate(() => CarlsbadDesal.select("ro")); await q.click("#legT"); R.legendFolds = f0 && f1 && pw === "brine" && !f2 && f3 && !(await folded()); await q.click("#legT"); await q.evaluate(() => CarlsbadDesal.select(null));
+    const box = () => q.evaluate(() => { const b = document.querySelector("#legend").getBoundingClientRect(), s = document.querySelector("#scene").getBoundingClientRect(); return { x: b.left, y: b.top, in: b.left >= s.left && b.top >= s.top && b.right <= s.right && b.bottom <= s.bottom }; });
+    const drag = async (dx, dy) => { const b = await box(); await q.mouse.move(b.x + 60, b.y + 22); await q.mouse.down(); await q.mouse.move(b.x + 60 + dx, b.y + 22 + dy, { steps: 6 }); await q.mouse.up(); await q.waitForTimeout(100); };
+    await q.waitForTimeout(2200); // the flight to the part selected above
+    const b0 = await box(), view0 = await cam2(); await drag(-300, 200); const b1 = await box(); await drag(2000, 2000); const b2 = await box(); await q.click("#legT"); await q.waitForTimeout(150); const b3 = await box(); await q.click("#legT");
+    R.legendDrags = Math.abs(b1.x - b0.x + 300) < 2 && Math.abs(b1.y - b0.y - 200) < 2 && b2.in && b3.in && view0 === (await cam2());
+    await q.click("#legX"); const gone = !(await q.isVisible("#legend")) && (await q.isVisible("#bLeg")); await q.click("#bLeg"); const b4 = await box(); R.legendCloses = gone && (await q.isVisible("#legend")) && !(await q.isVisible("#bLeg")) && b4.x === b0.x && b4.y === b0.y;
+    R.design2020GoesToIntake = true;
+    for (const v of ["3d", "2d"]) {
+      await q.evaluate((v) => { CarlsbadDesal.design("built"); CarlsbadDesal.camera("intake"); CarlsbadDesal.view("3d"); }, v); await q.waitForTimeout(2200); const at = await cam2();
+      await q.evaluate((v) => { CarlsbadDesal.camera("reset"); CarlsbadDesal.view(v); }, v); await q.waitForTimeout(2200); await q.click("#legT"); await q.click("[data-design=design]"); await q.waitForTimeout(2200);
+      R.design2020GoesToIntake &&= at === (await cam2()) && (await q.evaluate(() => CarlsbadDesal.state.view === "3d" && CarlsbadDesal.state.design === "design")); if (await q.evaluate(() => !document.querySelector("#legend").classList.contains("shut"))) await q.click("#legT");
+    }
+    const ways = await q.evaluate(() => CarlsbadDesal._routes());
+    R.trainCrossesAll = ways.rail.every((t) => t.from[1] <= -3199 && t.to[1] >= 3199);
+    const pri = SITE_ROADS(), off = (p) => Math.min(...pri.map((r) => { let d = 1e9; for (let i = 1; i < r.length; i++) { const a = r[i - 1], b = r[i], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1))); d = Math.min(d, Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t)); } return d; }));
+    R.carsOffCenterMaxM = +Math.max(...ways.lanes.flat().map(off)).toFixed(1); R.carsOnRoad = R.carsOffCenterMaxM < 6; // the carriageways are 14 m wide
+    await q.close();
+  }
   R.sceneNav = !noNav;
   report.check = R;
 }

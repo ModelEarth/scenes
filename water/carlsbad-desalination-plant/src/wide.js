@@ -11,13 +11,14 @@ const WIDE_BUILD = (() => {
     const [x0, z0, step, cols, rows] = D.ext, h = new Float32Array(cols * rows);
     let v = 0; for (let i = 0; i < D.dh.length; i++) { v += D.dh[i]; h[i] = v < 0 ? -2.4 : v / 2; }
     const lines = (s) => { const o = []; let qx = 0, qz = 0; for (let i = 0; i < s.length;) { const k = s[i++], n = s[i++]; let x = qx + s[i++], z = qz + s[i++]; qx = x; qz = z; const p = [[x, z]]; for (let j = 1; j < n; j++) { x += s[i++]; z += s[i++]; p.push([x, z]); } o.push([k, p]); } return o; };
+    const track = (s) => { const o = []; let x = 0, z = 0; for (let i = 0; i < s.length; i += 3) o.push([(x += s[i]) / 10, (z += s[i + 1]) / 10, s[i + 2]]); return o; };
     const blds = []; { let px = 0, pz = 0; const s = D.bld; for (let i = 0; i < s.length;) {
       const code = s[i++], h2 = s[i++], style = code >> 1;
       if (code & 1) { const x = px + s[i++], z = pz + s[i++], w = s[i++], d = s[i++], an = s[i++] * Math.PI / 180; px = x; pz = z; blds.push({ style, wall: h2 / 2, rect: [x, z, w, d, an] }); }
       else { let x = px + s[i++], z = pz + s[i++]; const n = s[i++]; px = x; pz = z; const f = [[x, z]]; for (let j = 1; j < n; j++) { x += s[i++]; z += s[i++]; f.push([x, z]); } blds.push({ style, wall: h2 / 2, f }); }
     } }
     const coast = []; for (let i = 0; i < D.coast.length; i += 2) coast.push([D.coast[i], D.coast[i + 1]]);
-    return { x0, z0, step, cols, rows, h, polys: lines(D.polys).map(([k, p]) => [D.classes[k], p]), roads: lines(D.roads), bridges: lines(D.bridges), blds, coast };
+    return { x0, z0, step, cols, rows, h, polys: lines(D.polys).map(([k, p]) => [D.classes[k], p]), roads: lines(D.roads), bridges: lines(D.bridges), blds, coast, rail: D.rail.map(track) };
   }
   // ---- the land-use map, painted on a canvas; and a coarse class map for placing trees
   const COL = { land: "#8a836a", res: "#8d897c", com: "#8b8a86", bare: "#9a8b70", farm: "#8c8a5a", flower: "#8c8a5a", scrub: "#7a7b54", grass: "#6c8c4a", golf: "#66984a", wood: "#4d633e", wet: "#5d6f4f", sand: "#d6c9a4", water: "#1c4a50" };
@@ -138,6 +139,42 @@ const WIDE_BUILD = (() => {
     for (let k = 0; k < f.length; k++) { const a = f[k], c = f[(k + 1) % f.length]; m.quad([a[0], gy, a[1]], [c[0], gy, c[1]], [c[0], y1, c[1]], [a[0], y1, a[1]], wall); }
     for (const t of earcut(f)) m.tri([f[t[0]][0], y1, f[t[0]][1]], [f[t[1]][0], y1, f[t[1]][1]], [f[t[2]][0], y1, f[t[2]][1]], roof);
   }
+  // ---- one main track from edge to edge of the landscape (meters): a ballast bed on a low embankment that follows the ground
+  // at a railway's gentle grades, decks on piers where OpenStreetMap has bridges, and ties and rails near the plant, where they
+  // can be made out. Returns the trace the trains run along, at the top of the rails.
+  function railway(m, L, surface) {
+    const STEP = 8, W2 = 2.3, GRADE = 0.018, P = [], D = [0], br = [];
+    for (let i = 0; i + 1 < L.length; i++) { const a = L[i], b = L[i + 1], len = Math.hypot(b[0] - a[0], b[1] - a[1]), n = Math.max(1, Math.round(len / STEP)); for (let k = 0; k < n; k++) { P.push([a[0] + (b[0] - a[0]) * k / n, 0, a[1] + (b[1] - a[1]) * k / n]); br.push(a[2]); } }
+    const e = L[L.length - 1], N = P.push([e[0], 0, e[1]]); br.push(0);
+    for (let i = 1; i < N; i++) D.push(D[i - 1] + Math.hypot(P[i][0] - P[i - 1][0], P[i][2] - P[i - 1][2]));
+    const side = P.map((p, i) => { const a = P[Math.max(0, i - 1)], b = P[Math.min(N - 1, i + 1)], l = Math.hypot(b[0] - a[0], b[2] - a[2]) || 1; return [-(b[2] - a[2]) / l, (b[0] - a[0]) / l]; });
+    // above the highest ground across the track's width, and over the water; then no steeper than the grade, and smoothed
+    let y = P.map((p, i) => { let h = br[i] || br[i - 1] ? 3.4 : 2.2; for (const o of [-7, -3.5, 0, 3.5, 7]) h = Math.max(h, surface(p[0] + side[i][0] * o, p[2] + side[i][1] * o) + 0.35); return h; });
+    for (let i = 1; i < N; i++) y[i] = Math.max(y[i], y[i - 1] - GRADE * (D[i] - D[i - 1]));
+    for (let i = N - 2; i >= 0; i--) y[i] = Math.max(y[i], y[i + 1] - GRADE * (D[i + 1] - D[i]));
+    const soft = (a, r) => a.map((_, i) => { let s = 0, n = 0; for (let k = Math.max(0, i - r); k <= Math.min(N - 1, i + r); k++) { s += a[k]; n++; } return s / n; });
+    const s1 = soft(y, 5); y = soft(y.map((v, i) => Math.max(v, s1[i])), 2).map((v, i) => Math.max(v, y[i]));
+    const ballast = hex("#7a7166"), bank = hex("#82795f"), deck = hex("#6a5e52"), steel = hex("#c4c8cc"), tie = hex("#5a4c40");
+    const at = (i, o, h) => [P[i][0] + side[i][0] * o, h, P[i][2] + side[i][1] * o];
+    const lie = (i, j, o0, o1, up, col) => m.quad(at(i, o0, y[i] + up), at(i, o1, y[i] + up), at(j, o1, y[j] + up), at(j, o0, y[j] + up), col);
+    for (let i = 0; i + 1 < N; i++) {
+      const j = i + 1; lie(i, j, -W2, W2, 0, br[i] ? deck : ballast);
+      for (const s of [-1, 1]) {
+        if (br[i]) { m.quad(at(i, s * W2, y[i] - 1.4), at(j, s * W2, y[j] - 1.4), at(j, s * W2, y[j] + 0.5), at(i, s * W2, y[i] + 0.5), deck); continue; }
+        const foot = (q) => { const g = surface(...at(q, s * (W2 + 1.5), 0).filter((_, k) => k !== 1)), o = W2 + Math.min(7, Math.max(0.3, (y[q] - g) * 1.5)); return at(q, s * o, Math.min(g, surface(P[q][0] + side[q][0] * s * o, P[q][2] + side[q][1] * s * o)) - 0.4); };
+        const a = at(i, s * W2, y[i]), b = at(j, s * W2, y[j]), c = foot(j), d = foot(i); if (s > 0) m.quad(a, d, c, b, bank); else m.quad(a, b, c, d, bank);
+      }
+      if (br[i] && i % 3 === 0) m.box(P[i][0], -3, P[i][2], 0.8, y[i] + 1.6, W2 * 0.9, Math.atan2(P[j][2] - P[i][2], P[j][0] - P[i][0]), deck);
+      const dist = Math.hypot(P[i][0] + 100, P[i][2]);
+      if (dist < 1400) for (const s of [-0.72, 0.72]) lie(i, j, s - 0.08, s + 0.08, 0.2, steel);
+      if (dist < 800) for (let d = 0.6, l = D[j] - D[i]; d < l; d += 1.3) { // ties
+        const t = d / l, an = Math.atan2(P[j][2] - P[i][2], P[j][0] - P[i][0]), c = Math.cos(an), n = Math.sin(an), x = P[i][0] + (P[j][0] - P[i][0]) * t, z = P[i][2] + (P[j][2] - P[i][2]) * t, h = y[i] + (y[j] - y[i]) * t + 0.1, q = (u, v) => [x + u * c - v * n, h, z + u * n + v * c];
+        m.quad(q(-0.14, -1.3), q(-0.14, 1.3), q(0.14, 1.3), q(0.14, -1.3), tie);
+      }
+    }
+    for (let i = 0; i < N; i++) P[i][1] = y[i] + 0.2;
+    return { P, D, len: D[N - 1] };
+  }
   // ---- everything
   function build(D, G, inner) {
     const W = decode(D), m = Mesh(), far = 30000, glows = [];
@@ -157,6 +194,14 @@ const WIDE_BUILD = (() => {
     }
     function clampX(x) { return Math.max(IN.x0 + 0.1, Math.min(IN.x1 - 0.1, x)); }
     function clampZ(z) { return Math.max(IN.z0 + 0.1, Math.min(IN.z1 - 0.1, z)); }
+    // the ground as drawn: the site's own inside it, and outside the two triangles of each cell (so the railway neither sinks in nor floats)
+    const surface = (x, z) => {
+      if (inIn(x, z)) return G.top(x / M, z / M);
+      const fx = clampN((x - W.x0) / W.step, C - 1.001), fz = clampN((z - W.z0) / W.step, R - 1.001), c = Math.floor(fx), r = Math.floor(fz), tx = fx - c, tz = fz - r, i = r * C + c;
+      const y = tz >= tx ? Hh[i] + (Hh[i + C] - Hh[i]) * tz + (Hh[i + C + 1] - Hh[i + C]) * tx : Hh[i] + (Hh[i + 1] - Hh[i]) * tx + (Hh[i + C + 1] - Hh[i + 1]) * tz;
+      return Math.max(y, 0.15);
+    };
+    function clampN(v, hi) { return Math.max(0, Math.min(hi, v)); }
     const nrm = new Float32Array(C * R * 3);
     for (let r = 0; r < R; r++) for (let c = 0; c < C; c++) { const hl = Hh[r * C + Math.max(0, c - 1)], hr = Hh[r * C + Math.min(C - 1, c + 1)], hu = Hh[Math.max(0, r - 1) * C + c], hd = Hh[Math.min(R - 1, r + 1) * C + c]; let nx = hl - hr, ny = 2 * W.step, nz = hu - hd; const l = Math.hypot(nx, ny, nz); nrm.set([nx / l, ny / l, nz / l], (r * C + c) * 3); }
     const tint = [0.55, 0.53, 0.45];
@@ -183,7 +228,9 @@ const WIDE_BUILD = (() => {
       if (b.rect) house(m, b, gy - 0.2); else flatPoly(m, b, gy - 0.2);
     }
     // bridges: decks on piers, with parapets (I-5, the coast highway and the rail line over the lagoons)
+    const onMain = (p) => W.rail.some((L) => L.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 3));
     for (const [k, p] of W.bridges) {
+      if (k === 6 && onMain(p[0])) continue; // the main line has its own, below
       const w = RW[k] * 0.5, ya = ground(p[0][0], p[0][1]), yb = ground(p[p.length - 1][0], p[p.length - 1][1]);
       for (let i = 1; i < p.length; i++) {
         const a = p[i - 1], b = p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1) continue;
@@ -194,6 +241,7 @@ const WIDE_BUILD = (() => {
         for (let d = 12; d < L; d += 26) { const x = a[0] + ux * d, z = a[1] + uz * d, yy = y0 + (y1 - y0) * d / L; if (ground(x, z) < yy - 2) m.box(x, -3, z, 0.9, yy + 1.6, w * 0.8, Math.atan2(uz, ux), deck); }
       }
     }
+    const rail = W.rail.map((L) => railway(m, L, surface));
     // street lights (glows only, seen from a distance): every 55 m along the larger roads, every 80 m on residential streets nearer in
     for (const [k, p] of W.roads) {
       if (k === 6) continue; const sp = k === 5 ? 80 : 55, maxD = k === 5 ? 2200 : 3200; let carry = 0;
@@ -228,7 +276,7 @@ const WIDE_BUILD = (() => {
       const kind = id === 9 ? (rnd() < 0.25 ? 1 : 0) : (id === 2 || id === 3) && rnd() < 0.3 ? 2 : id === 6 ? 0 : rnd() < 0.08 ? 1 : 0;
       tree(m, x, g, z, kind, id === 6 ? 0.45 + rnd() * 0.3 : 0.75 + rnd() * 0.5); nT++;
     }
-    return { mesh: m, tex: P.tex, lights, ext: P.ext, glows, ground, nT, nB: W.blds.length };
+    return { surface, rail, mesh: m, tex: P.tex, lights, ext: P.ext, glows, ground, nT, nB: W.blds.length };
   }
   return { restart, build, tree, decode };
 })();
