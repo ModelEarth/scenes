@@ -691,11 +691,12 @@
   // that, the 3D model would be gone until the page is reloaded, while the labels and panels carry on.
   let samples = 4, losses = [], fresh = false, hookDev = null;
   const waiting = (on) => { $("#wait").hidden = !on; }; // the GPU can take several seconds the first time a browser uses it
-  async function build3d() {
+  async function build3d(again) {
     const canvas = $("#c");
     // asked for first: it can take a second or more, and the model is built meanwhile
     const opening = GPU.open({ timing: BENCH || query.has("timing"), failed: (why, dev) => { if (why === "memory") samples = 1; if (g && g.device === dev) lost3d(); } });
     opening.catch(() => {});
+    if (again) await opening; // after a loss the GPU process may still be restarting: what's painted has to be in the new one
     WORLD.rnd.restart(); WIDE_BUILD.restart(); // the same trees and windows each time
     const img = new Image(); img.src = AERIAL; await img.decode();
     const bmp = await createImageBitmap(img);
@@ -733,12 +734,13 @@
     bbs = { buf: gp.device.createBuffer({ size: bbData.byteLength, usage: GPUBufferUsage.VERTEX | GPUBufferUsage.COPY_DST }), count: BB_GLOW_MAX + GAUGES.length, glows: BB_GLOW_MAX };
     if (gp.device.failed) throw new Error("GPU device lost while building");
     g = gp; view = g.view(); lastVP.fill(0); tagsDirty = true; fresh = true;
+    if (hookDev && window.SceneHook && SceneHook.gpu) { SceneHook.gpu({ device: g.device }); hookDev = g.device; } // the Goals plugin makes what it draws again
   }
   // A busy browser, or one whose GPU process is restarting, can refuse the GPU at first, so it tries again. It builds everything
   // again each time: canvases painted before the GPU process ended went with it, and uploading one blocks the page.
   async function bring3d() {
-    waiting(true);
-    for (let n = 0; ; n++) { try { return await build3d(); } catch (err) { if (n >= 3 || !navigator.gpu) throw err; await new Promise((r) => setTimeout(r, 300 * 2 ** n)); } }
+    waiting(true); const again = losses.length > 0;
+    for (let n = 0; ; n++) { try { return await build3d(again || n > 0); } catch (err) { if (n >= 3 || !navigator.gpu) throw err; await new Promise((r) => setTimeout(r, 300 * 2 ** n)); } }
   }
   function lost3d() {
     g = view = null; // the frame loop goes on, without drawing
@@ -803,9 +805,9 @@
   function hook() {
     const H = window.SceneHook; hookDev = g.device;
     H.sdp = (x, y, z) => { const gy = G.top(x / M, z / M); return clamp(gy - y, -1, 1); };
-    H.ready({ F: cam, X: "x", Y: "y", Z: "z", YAW: "yaw", PITCH: "pitch", V: ["vx", "vy", "vz"], poses: POSES, look: (x, y, z, ax, ay, az) => setPose([x, y, z, ax, ay, az]), canvas: $("#c"), get U() { return hookU; }, device: g.device, format: g.format, depth: "depth24plus", samples: () => 4, zoom: (k) => { zoomK = k; }, tan0: Math.tan(FOV / 2), menu: () => menuOpen, cine: () => touring, bounds: { r: 2600, y0: -9, y1: 1600 }, sound: { muted: audio.muted, mute: () => audio.mute() } });
+    H.ready({ F: cam, X: "x", Y: "y", Z: "z", YAW: "yaw", PITCH: "pitch", V: ["vx", "vy", "vz"], poses: POSES, look: (x, y, z, ax, ay, az) => setPose([x, y, z, ax, ay, az]), canvas: $("#c"), get U() { return hookU; }, device: g.device, format: g.format, depth: "depth24plus", samples: () => samples, zoom: (k) => { zoomK = k; }, tan0: Math.tan(FOV / 2), menu: () => menuOpen, cine: () => touring, bounds: { r: 2600, y0: -9, y1: 1600 }, sound: { muted: audio.muted, mute: () => audio.mute() } });
   }
-  const hookU = new Float32Array(36), hookDraw = (pass) => { if (g.device === hookDev) SceneHook.draw(pass); }; // what it draws was made with the first device
+  const hookU = new Float32Array(36), hookDraw = (pass) => { if (g.device === hookDev) SceneHook.draw(pass); }; // not with what was made for a device that was lost
 
   // ================= the frame =================
   const stats = { n: 0, acc: 0, frames: [], gpu: [] };
