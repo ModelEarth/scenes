@@ -269,23 +269,18 @@ struct BO { @builtin(position) pos: vec4f, @location(0) q: vec2f, @location(1) @
     const X = vp[0] * x + vp[4] * y + vp[8] * z + vp[12], Y = vp[1] * x + vp[5] * y + vp[9] * z + vp[13], W = vp[3] * x + vp[7] * y + vp[11] * z + vp[15];
     out[0] = (X / W * 0.5 + 0.5) * w; out[1] = (0.5 - Y / W * 0.5) * h; out[2] = W; return out;
   }
-  // Asks for the GPU. A busy browser, or one whose GPU process is restarting, can refuse at first, so it asks again.
-  // The device it gives can be lost at any time (a driver reset, the GPU process restarting, memory running out): failed(why)
+  // Asks for the GPU. The device it gives can be lost at any time (a driver reset, the GPU process restarting, memory running out): failed(why)
   // is called then, with "lost" or "memory", and device.failed is set. Nothing drawn with that device shows any more.
   async function open({ timing = false, failed = () => {} } = {}) {
     if (!navigator.gpu) throw new Error("no-webgpu");
-    for (let n = 0; ; n++) {
-      try {
-        const ad = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
-        if (!ad) throw new Error("no-adapter");
-        const ts = timing && ad.features.has("timestamp-query");
-        const device = await ad.requestDevice({ requiredFeatures: ts ? ["timestamp-query"] : [] });
-        const fail = (why) => { if (!device.failed) { device.failed = why; failed(why, device); } };
-        device.lost.then((i) => { console.warn("GPU device lost: " + (i.message || i.reason)); fail("lost"); });
-        device.addEventListener("uncapturederror", (e) => { if (e.error instanceof GPUOutOfMemoryError) { fail("memory"); device.destroy(); } });
-        return { device, ts };
-      } catch (err) { if (n >= 3) throw err; await new Promise((r) => setTimeout(r, 300 * 2 ** n)); }
-    }
+    const ad = await navigator.gpu.requestAdapter({ powerPreference: "high-performance" });
+    if (!ad) throw new Error("no-adapter");
+    const ts = timing && ad.features.has("timestamp-query");
+    const device = await ad.requestDevice({ requiredFeatures: ts ? ["timestamp-query"] : [] });
+    const fail = (why) => { if (!device.failed) { device.failed = why; failed(why, device); } };
+    device.lost.then((i) => { console.warn("GPU device lost: " + (i.message || i.reason)); fail("lost"); });
+    device.addEventListener("uncapturederror", (e) => { if (e.error instanceof GPUOutOfMemoryError) { fail("memory"); device.destroy(); } });
+    return { device, ts };
   }
   function init(canvas, { device, ts }, { samples = 4, aerial, lamps, land, landLights } = {}) {
     const ctx = canvas.getContext("webgpu"), format = navigator.gpu.getPreferredCanvasFormat();

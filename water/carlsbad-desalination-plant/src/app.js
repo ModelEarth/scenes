@@ -550,7 +550,7 @@
   let tourStage = null, tourHold = false;
   function setCut(on) { S.cut = on; viewState(); }
   function setView(v) {
-    if (v === "3d" && !g) v = "2d";
+    if (v === "3d" && !$("#nogpu").hidden) v = "2d"; // it can be chosen while the model is still being built
     S.view = v; $("#map2d").hidden = v !== "2d"; $("#tags").hidden = v !== "3d";
     $("#v3").setAttribute("aria-pressed", String(v === "3d")); $("#v2").setAttribute("aria-pressed", String(v === "2d"));
     for (const el of $$(".time, .help, #views")) el.style.visibility = v === "2d" && !g ? "hidden" : "";
@@ -734,9 +734,11 @@
     if (gp.device.failed) throw new Error("GPU device lost while building");
     g = gp; view = g.view(); lastVP.fill(0); tagsDirty = true; fresh = true;
   }
+  // A busy browser, or one whose GPU process is restarting, can refuse the GPU at first, so it tries again. It builds everything
+  // again each time: canvases painted before the GPU process ended went with it, and uploading one blocks the page.
   async function bring3d() {
     waiting(true);
-    for (let n = 0; ; n++) { try { return await build3d(); } catch (err) { if (n >= 2 || !navigator.gpu || /no-adapter/.test(err.message)) throw err; } }
+    for (let n = 0; ; n++) { try { return await build3d(); } catch (err) { if (n >= 3 || !navigator.gpu) throw err; await new Promise((r) => setTimeout(r, 300 * 2 ** n)); } }
   }
   function lost3d() {
     g = view = null; // the frame loop goes on, without drawing
