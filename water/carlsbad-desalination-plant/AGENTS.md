@@ -12,17 +12,24 @@ What this scene has to keep doing, from requests made after it was first built. 
 
 ## On load
 
-- The sound is off. Nothing creates an AudioContext until the visitor turns the sound on, with the speaker button, M or the button in the menu. Starting the tour doesn't turn it on.
+- The sound is off. Nothing creates an AudioContext until the visitor turns the sound on, with the speaker button or M. Starting the tour doesn't turn it on.
 - The time of day starts at the current time at the plant, on the Pacific Coast (`America/Los_Angeles`, so daylight saving is right), wherever the visitor is. Sunrise, Noon, Sunset or Midnight is highlighted while the time is within 30 minutes of it, and none of them otherwise. This holds on load, while the clock plays and when the slider moves (`nowHour` and `clockText` in `src/app.js`). Adding `?hour=` to the address starts at another time, and the test renders (`?shot`, `?bench`) keep to 22:10.
 - The menu (`#menu`, `role="dialog"`) is hidden, and the scene is already running.
 - An info icon (`#bMenu`) just under the "San Diego County · Illustrative model" panel opens the menu, as Esc does. On small screens it's also under the panel, and nothing covers it.
-- A speaker button (`#bSound`) is next to the info icon. A line through the speaker shows that the sound is off, as it is at first. With the sound on, the line is replaced by sound waves. It stays in step with M and the menu's button.
+- A speaker button (`#bSound`) is next to the info icon. A line through the speaker shows that the sound is off, as it is at first. The speaker is drawn large in that icon. With the sound on, a smaller speaker with sound waves replaces it. It stays in step with M. The menu has no sound button of its own, since the speaker is always in view.
 - The menu has a close X in its upper right corner (`#menuX`), which stays in place when the text scrolls.
 - The menu opens on the left, just under the info icon, and stays clear of the "Seawater to drinking water" caption below it. As the room between them shrinks it gets tighter and wider, and then its text scrolls (`fitMenu` in `src/app.js`).
 
-- The flows panel (`#legend`) starts folded on every screen: its title, the pathway buttons (All, Drinking water, Brine, Systems), which work while it's folded, and an arrow to the right of them that opens the rest. The arrow also opens it while a part is selected or the 2D map shows.
-- It can be dragged around the scene by its title or any empty part, and stays inside the scene. A close X is in its upper right corner. Closing it leaves a Flows button in its usual place, which brings it back there.
+- The flows panel (`#legend`) starts closed on small screens (820 px wide or less) and folded on larger ones. Folded, it shows its title, the pathway buttons (All, Drinking water, Brine, Systems), which work while it's folded, and an arrow to the right of them that opens the rest. The arrow also opens it while a part is selected or the 2D map shows.
+- It can be dragged around the scene by its title or any empty part, and stays inside the scene. A close X is in its upper right corner. While it's closed, a flows icon (`#bLeg`) shows beside the speaker button, and brings the panel back to its usual place.
 - Choosing "2020 design" goes to the Intake view, where that design's screens, pipes and debris barrier are, from the 2D map too. "As built, 2024" changes the intake without moving the view.
+- Where the step buttons (`#stages`, 1 Intake to 7 Discharge) don't fit between the title panel and the round buttons, under 1320 px wide, they're a dropdown titled Steps, on the right, beside the round buttons. It shows the step that's selected, or that the tour is at, and is at most 160 px wide.
+- On small screens (820 px or less) the viewpoints are a dropdown titled Views, not a stack of numbers. It sits right next to Steps, in the same group (`#stages`), on one row with the icons. Both are plain `<select>` elements, so a phone shows its own list, with 16 px text, since phones zoom the page into smaller ones.
+- On small screens the panels (a part's information, the flows, the menu and the controls) open below the 3D or 2D model, in `#below`, not over it. The model gets shorter while one is open, and the caption, time strip and view buttons step aside, so the model and the panel show together. The panel takes its full height and the page scrolls. In full screen they go over the scene, since nothing else shows (`panelHome`).
+- The button for the "Change how it runs" panel (`#bCtl`) is a gauge with a needle. Each icon has its own shape: the earlier sliders looked like the two arrows of the flows icon.
+- The full screen button (`#bFull`) is hidden on mobile, meaning touch devices with a small screen, and stays in a window that's only narrow.
+- On small screens one panel is open at a time: opening the flows, a part's information, the menu or the controls closes the others (`onlyPanel`).
+- A part's information panel stays below the icon row (`fitInfo` in `src/app.js`).
 - The close X's on the panels are all one size: a 25 px circle with a 15 px X, and a slightly larger area to press.
 - Purple squares mark simulated amounts across the page, yellow documented ones, green measured ones and red limits. The title's square says so in its tooltip.
 

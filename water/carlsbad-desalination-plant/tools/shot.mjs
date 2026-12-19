@@ -124,6 +124,28 @@ if (has("check")) {
       await q.evaluate((v) => { CarlsbadDesal.camera("reset"); CarlsbadDesal.view(v); }, v); await q.waitForTimeout(2200); await q.click("#legT"); await q.click("[data-design=design]"); await q.waitForTimeout(2200);
       R.design2020GoesToIntake &&= at === (await cam2()) && (await q.evaluate(() => CarlsbadDesal.state.view === "3d" && CarlsbadDesal.state.design === "design")); if (await q.evaluate(() => !document.querySelector("#legend").classList.contains("shut"))) await q.click("#legT");
     }
+    await q.setViewportSize({ width: 390, height: 844 }); await q.reload(); await q.waitForFunction(() => window.CarlsbadDesal && CarlsbadDesal._frames() > 5, null, { timeout: 60000 });
+    const m0 = !(await q.isVisible("#legend")) && (await q.isVisible("#bLeg")), clear = await q.evaluate(() => document.querySelector("#bLeg").getBoundingClientRect().right <= document.querySelector("#stages").getBoundingClientRect().left);
+    R.dropdownsOnPhones = await q.evaluate(() => { const on = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return b.width > 60 && b.right <= innerWidth; }; const gap = document.querySelector("#viewSel").getBoundingClientRect().left - document.querySelector("#stageSel").getBoundingClientRect().right; return on("#stageSel") && on("#viewSel") && gap >= 0 && gap < 12 && document.querySelector("#stages button").offsetParent === null; });
+    await q.selectOption("#stageSel", "ro"); await q.waitForTimeout(2000); R.dropdownsOnPhones &&= (await q.evaluate(() => CarlsbadDesal.state.selected)) === "ro" && (await q.evaluate(() => document.querySelector("#info").getBoundingClientRect().top >= document.querySelector(".tb").getBoundingClientRect().bottom));
+    await q.evaluate(() => CarlsbadDesal.select(null)); R.dropdownsOnPhones &&= (await q.inputValue("#stageSel")) === "";
+    await q.selectOption("#viewSel", "2"); await q.waitForTimeout(2000); R.dropdownsOnPhones &&= (await q.evaluate(() => CarlsbadDesal._cam().y)) > 900 && (await q.inputValue("#viewSel")) === "";
+    await q.click("#bLeg"); R.legendClosedOnPhones = m0 && clear && (await q.isVisible("#legend")) && !(await q.isVisible("#bLeg"));
+    const open = () => q.evaluate(() => ["#legend", "#info", "#menu", "#controls.onscene"].filter((s) => { const e = document.querySelector(s); return e && e.offsetParent !== null; }).join());
+    const under = () => q.evaluate(() => { const p = document.querySelector("#below > :not([hidden])").getBoundingClientRect(), s = document.querySelector("#scene").getBoundingClientRect(); return p.top >= s.bottom - 1 && p.top < innerHeight - 150 && s.bottom > 200; });
+    R.panelsBelowOnPhones = await under();
+    const o = [await open()]; await q.selectOption("#stageSel", "intake"); o.push(await open()); R.panelsBelowOnPhones &&= await under(); await q.click("#bMenu"); o.push(await open()); R.panelsBelowOnPhones &&= await under(); await q.click("#menuX"); await q.click("#bCtl"); o.push(await open()); R.panelsBelowOnPhones &&= await under(); await q.click("#bCtl"); await q.click("#bLeg"); o.push(await open());
+    R.onePanelOnPhones = o.join(" ") === "#legend #info #menu #controls.onscene #legend"; if (!R.onePanelOnPhones) R.panelsSeen = o;
+    R.stepsBesideIcons = true;
+    for (const w of [821, 900, 1100, 1319]) {
+      await q.setViewportSize({ width: w, height: 700 }); await q.waitForTimeout(250);
+      R.stepsBesideIcons &&= await q.evaluate(() => { const b = (s) => document.querySelector(s).getBoundingClientRect(), s = b("#stageSel"), gap = b(".rb").left - s.right; return gap >= 4 && gap < 12 && s.width >= 120 && s.left > b(".badge").right; });
+    }
+    await q.setViewportSize({ width: 390, height: 844 });
+    { // the full screen button: there in a narrow window, not on a phone
+      const narrow = await q.isVisible("#bFull"), c = await q.context().browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), t = await c.newPage();
+      await t.goto(q.url(), { waitUntil: "domcontentloaded" }); R.fullScreenHiddenOnPhones = narrow && (await t.locator("#bFull").count()) === 1 && !(await t.isVisible("#bFull")); await c.close();
+    }
     const ways = await q.evaluate(() => CarlsbadDesal._routes());
     R.trainCrossesAll = ways.rail.every((t) => t.from[1] <= -3199 && t.to[1] >= 3199);
     const pri = SITE_ROADS(), off = (p) => Math.min(...pri.map((r) => { let d = 1e9; for (let i = 1; i < r.length; i++) { const a = r[i - 1], b = r[i], dx = b[0] - a[0], dz = b[1] - a[1], t = Math.max(0, Math.min(1, ((p[0] - a[0]) * dx + (p[1] - a[1]) * dz) / (dx * dx + dz * dz || 1))); d = Math.min(d, Math.hypot(p[0] - a[0] - dx * t, p[1] - a[1] - dz * t)); } return d; }));
