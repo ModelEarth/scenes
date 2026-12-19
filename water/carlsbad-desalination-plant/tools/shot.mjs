@@ -117,15 +117,47 @@ if (has("check")) {
     await q.waitForTimeout(2200); // the flight to the part selected above
     const b0 = await box(), view0 = await cam2(); await drag(-300, 200); const b1 = await box(); await drag(2000, 2000); const b2 = await box(); await q.click("#legT"); await q.waitForTimeout(150); const b3 = await box(); await q.click("#legT");
     R.legendDrags = Math.abs(b1.x - b0.x + 300) < 2 && Math.abs(b1.y - b0.y - 200) < 2 && b2.in && b3.in && view0 === (await cam2());
-    await q.click("#legX"); const gone = !(await q.isVisible("#legend")) && (await q.isVisible("#bLeg")); await q.click("#bLeg"); const b4 = await box(); R.legendCloses = gone && (await q.isVisible("#legend")) && !(await q.isVisible("#bLeg")) && b4.x === b0.x && b4.y === b0.y;
+    const ctl = () => q.evaluate(() => document.querySelector("#bCtl").getBoundingClientRect().left), ctl0 = await ctl(); await q.click("#legX"); await q.waitForTimeout(150); R.flowsIconByExpand = ctl0 === (await ctl()) && (await q.evaluate(() => { const b = (s) => document.querySelector(s).getBoundingClientRect(), g = b("#bFull").left - b("#bLeg").right; return g >= 4 && g < 12 && b("#bFull").right < innerWidth; })); const gone = !(await q.isVisible("#legend")) && (await q.isVisible("#bLeg")); await q.click("#bLeg"); const b4 = await box(); R.legendCloses = gone && (await q.isVisible("#legend")) && !(await q.isVisible("#bLeg")) && b4.x === b0.x && b4.y === b0.y;
     R.design2020GoesToIntake = true;
     for (const v of ["3d", "2d"]) {
       await q.evaluate((v) => { CarlsbadDesal.design("built"); CarlsbadDesal.camera("intake"); CarlsbadDesal.view("3d"); }, v); await q.waitForTimeout(2200); const at = await cam2();
       await q.evaluate((v) => { CarlsbadDesal.camera("reset"); CarlsbadDesal.view(v); }, v); await q.waitForTimeout(2200); await q.click("#legT"); await q.click("[data-design=design]"); await q.waitForTimeout(2200);
-      R.design2020GoesToIntake &&= at === (await cam2()) && (await q.evaluate(() => CarlsbadDesal.state.view === "3d" && CarlsbadDesal.state.design === "design")); if (await q.evaluate(() => !document.querySelector("#legend").classList.contains("shut"))) await q.click("#legT");
+      { const a = JSON.parse(at), c = JSON.parse(await cam2()); R.design2020GoesToIntake &&= Math.abs(a.pitch - c.pitch) < 1e-4 && Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z) > 20 && Math.hypot(a.x - c.x, a.y - c.y, a.z - c.z) < 60 && Math.abs(a.yaw - c.yaw - 14 * Math.PI / 180) < 1e-4; } // turned left and farther back
+      { const cap = () => q.evaluate(() => document.querySelector("#caption .t").textContent), c1 = await cap(); await q.evaluate(() => CarlsbadDesal.camera("hall")); const c2 = await cap(); await q.click("[data-design=design]"); await q.waitForTimeout(2200); await q.keyboard.press("Digit3"); await q.waitForTimeout(2200); const c3 = await cap(); await q.click("[data-design=design]"); await q.waitForTimeout(2200); await q.click("[data-design=built]"); const c4 = await cap(); await q.click("[data-design=design]"); await q.waitForTimeout(2200);
+        R.captionFollowsDesign = c1 === "Screens out in the lagoon" && [c2, c3, c4].every((x) => x === "Seawater to drinking water"); if (!R.captionFollowsDesign) R.captions = [c1, c2, c3, c4]; }
+      R.design2020GoesToIntake &&= (await q.evaluate(() => CarlsbadDesal.state.view === "3d" && CarlsbadDesal.state.design === "design")); if (await q.evaluate(() => !document.querySelector("#legend").classList.contains("shut"))) await q.click("#legT");
+    }
+    { // the 2024 in the 2020 design's caption goes back to the view and text from before
+      await q.evaluate(() => { CarlsbadDesal.design("built"); CarlsbadDesal.camera("hall"); }); await q.waitForTimeout(2200); const a = JSON.parse(await cam2()); await q.evaluate(() => CarlsbadDesal.design("design")); await q.waitForTimeout(2200); await q.evaluate(() => CarlsbadDesal.design("design")); await q.click("#cap2024"); await q.waitForTimeout(2200); const b = JSON.parse(await cam2());
+      R.link2024GoesBack = ["x", "y", "z", "yaw", "pitch"].every((k) => Math.abs(a[k] - b[k]) < 1e-3) && (await q.evaluate(() => CarlsbadDesal.state.design === "built" && document.querySelector("#caption .t").textContent === "Seawater to drinking water" && !document.querySelector("#cap2024")));
+      await q.evaluate(() => CarlsbadDesal.camera("reset")); await q.waitForTimeout(2000);
+    }
+    { // a click on a label opens its part's information and leaves it open, in the model and on the map
+      const bad = []; let n = 0;
+      for (const v of ["3d", "2d"]) {
+        await q.evaluate((v) => { CarlsbadDesal.camera("reset"); CarlsbadDesal.view(v); }, v); await q.waitForTimeout(2200);
+        for (const id of await q.evaluate(() => [...document.querySelectorAll("#tags .tag, #map2d .nm")].filter((e) => e.getBoundingClientRect().width).map((e) => e.dataset.sel))) {
+          const at = await q.evaluate(([v, id]) => { const e = document.querySelector(v === "3d" ? `#tags .tag[data-sel="${id}"]` : `#map2d .nm[data-sel="${id}"] rect`); const b = e && e.getBoundingClientRect(); if (!b || !b.width) return null; const x = b.x + b.width / 2, y = b.y + b.height / 2, t = document.elementFromPoint(x, y); return t && (v === "3d" ? t.closest(".tag") : t.closest(".nm")) ? [x, y] : null; }, [v, id]); if (!at) continue; // under a panel
+          await q.mouse.click(...at); await q.waitForTimeout(120); n++; if (!(await q.evaluate((id) => CarlsbadDesal.state.selected === id && !document.querySelector("#info").hidden, id))) bad.push(v + " " + id);
+          await q.evaluate(() => CarlsbadDesal.select(null)); await q.waitForTimeout(120);
+        }
+      }
+      await q.evaluate(() => CarlsbadDesal.view("3d")); R.labelsOpenInfo = n > 12 && !bad.length; if (!R.labelsOpenInfo) R.labels = [n, ...bad];
+    }
+    { // the caption's Flow Legend link opens the flows panel out, folded or closed, and is hidden while it's open
+      const out = () => q.evaluate(() => { const on = (s) => document.querySelector(s).offsetParent !== null; return (on("#kSal") ? "open" : "shut") + (on("#capLegend") ? " link" : ""); });
+      const t = [await out()]; await q.click("#capLegend"); t.push(await out()); await q.click("#legX"); t.push(await out()); await q.click("#capLegend"); t.push(await out()); await q.click("#legT"); t.push(await out());
+      R.flowLegendLink = t.join() === "shut link,open,shut link,open,shut link"; if (!R.flowLegendLink) R.linkStates = t;
+    }
+    { // the controls and the flows panel trade places, and go back as they were
+      const at = () => q.evaluate(() => { const L = document.querySelector("#legend"), c = document.querySelector("#controls"), l = L.getBoundingClientRect(); return [L.parentNode.className || L.parentNode.id, c.parentNode.className || c.parentNode.id, L.offsetParent !== null, L.classList.contains("shut"), Math.round(l.left), Math.round(l.width)].join(); });
+      const slot = await q.evaluate(() => { const c = document.querySelector("#controls").getBoundingClientRect(); return Math.round(c.left) + "," + Math.round(c.width); });
+      await q.evaluate(() => CarlsbadDesal.design("built")); const s0 = await at(); await q.click("#bCtl"); await q.waitForTimeout(150); const s1 = await at(); await q.click("#ctlX"); await q.waitForTimeout(150); const s2 = await at();
+      await q.click("#legX"); await q.click("#bCtl"); await q.waitForTimeout(150); const s3 = await at(); await q.click("#bCtl"); await q.waitForTimeout(150); const back = !(await q.isVisible("#legend")) && (await q.isVisible("#bLeg")); await q.click("#bLeg");
+      R.panelsTradePlaces = s0 === s2 && s1 === "work,scene,true,false," + slot && s3 === s1 && back; if (!R.panelsTradePlaces) R.trades = [slot, s0, s1, s2, s3, back];
     }
     await q.setViewportSize({ width: 390, height: 844 }); await q.reload(); await q.waitForFunction(() => window.CarlsbadDesal && CarlsbadDesal._frames() > 5, null, { timeout: 60000 });
-    const m0 = !(await q.isVisible("#legend")) && (await q.isVisible("#bLeg")), clear = await q.evaluate(() => document.querySelector("#bLeg").getBoundingClientRect().right <= document.querySelector("#stages").getBoundingClientRect().left);
+    const m0 = !(await q.isVisible("#legend")) && (await q.isVisible("#bLeg")), clear = await q.evaluate(() => { const b = (s) => document.querySelector(s).getBoundingClientRect(), g = b("#bFull").left - b("#bLeg").right; return g >= 4 && g < 12 && b(".badge").right <= b(".rb").left; });
     R.dropdownsOnPhones = await q.evaluate(() => { const on = (s) => { const b = document.querySelector(s).getBoundingClientRect(); return b.width > 60 && b.right <= innerWidth; }; const gap = document.querySelector("#viewSel").getBoundingClientRect().left - document.querySelector("#stageSel").getBoundingClientRect().right; return on("#stageSel") && on("#viewSel") && gap >= 0 && gap < 12 && document.querySelector("#stages button").offsetParent === null; });
     await q.selectOption("#stageSel", "ro"); await q.waitForTimeout(2000); R.dropdownsOnPhones &&= (await q.evaluate(() => CarlsbadDesal.state.selected)) === "ro" && (await q.evaluate(() => document.querySelector("#info").getBoundingClientRect().top >= document.querySelector(".tb").getBoundingClientRect().bottom));
     await q.evaluate(() => CarlsbadDesal.select(null)); R.dropdownsOnPhones &&= (await q.inputValue("#stageSel")) === "";
@@ -144,7 +176,8 @@ if (has("check")) {
     await q.setViewportSize({ width: 390, height: 844 });
     { // the full screen button: there in a narrow window, not on a phone
       const narrow = await q.isVisible("#bFull"), c = await q.context().browser().newContext({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true }), t = await c.newPage();
-      await t.goto(q.url(), { waitUntil: "domcontentloaded" }); R.fullScreenHiddenOnPhones = narrow && (await t.locator("#bFull").count()) === 1 && !(await t.isVisible("#bFull")); await c.close();
+      await t.goto(q.url(), { waitUntil: "domcontentloaded" }); R.fullScreenHiddenOnPhones = narrow && (await t.locator("#bFull").count()) === 1 && !(await t.isVisible("#bFull")); await t.waitForTimeout(1500);
+      R.flowsIconBySpeakerOnPhones = await t.evaluate(() => { const b = (s) => document.querySelector(s).getBoundingClientRect(), g = b("#bLeg").left - b("#bSound").right; return g >= 4 && g < 12 && Math.abs(b("#bLeg").top - b("#bSound").top) < 1 && b("#bLeg").right <= b("#stages").left; }); await c.close();
     }
     const ways = await q.evaluate(() => CarlsbadDesal._routes());
     R.trainCrossesAll = ways.rail.every((t) => t.from[1] <= -3199 && t.to[1] >= 3199);

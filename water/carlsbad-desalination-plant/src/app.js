@@ -47,7 +47,7 @@
   // Folded at first, to its title and the pathway buttons, with the arrow that opens it to their right. Once opened, it folds
   // again when the 2D map shows or a part's panel opens on a screen under 1500 px, and the arrow still opens it then (legAuto).
   function legendFold(force) {
-    const lg = $("#legend"), want = S.legShut || (!S.legAuto && !inBelow() && (S.view === "2d" || (!!S.sel && $("#scene").clientWidth < 1500)));
+    const lg = $("#legend"), want = !swapped && (S.legShut || (!S.legAuto && !inBelow() && (S.view === "2d" || (!!S.sel && $("#scene").clientWidth < 1500))));
     if (force || want !== lg.classList.contains("shut")) { lg.classList.toggle("shut", want); legend(); obstAge = 99; tagsDirty = true; }
   }
   function legend() {
@@ -69,7 +69,7 @@
   let legPos = null;
   function placeLegend() {
     const L = $("#legend"), sc = $("#scene"), st = L.style; if (L.hidden) return;
-    if (!legPos || small()) { st.left = st.top = st.right = st.bottom = st.width = st.maxHeight = ""; return; }
+    if (!legPos || small() || swapped) { st.left = st.top = st.right = st.bottom = st.width = st.maxHeight = ""; return; }
     st.width = legPos.w + "px"; st.right = st.bottom = "auto"; st.maxHeight = sc.clientHeight - 16 + "px";
     st.left = clamp(legPos.x, 8, Math.max(8, sc.clientWidth - L.offsetWidth - 8)) + "px"; st.top = clamp(legPos.y, 8, Math.max(8, sc.clientHeight - L.offsetHeight - 8)) + "px";
     obstAge = 99; tagsDirty = true;
@@ -80,11 +80,25 @@
   // open). In full screen only the scene shows, so they go back over it.
   const inBelow = () => small() && !document.fullscreenElement;
   const HOME = {};
+  // the flows icon: beside the speaker on mobile (a touch device with a small screen, as in page.html), otherwise left of the full screen button
+  const MOBILE = matchMedia("(hover:none) and (pointer:coarse) and (max-width:820px),(hover:none) and (pointer:coarse) and (max-height:500px)");
+  function flowsIconHome() { const b = $("#bLeg"); if (MOBILE.matches) { if (!b.closest(".tb")) $(".tb").append(b); } else if (!b.closest(".rb")) $("#bFull").before(b); }
+  // While the controls are over the scene, the flows panel takes their place beside the text below it, opened out. It returns
+  // as it was (closed or not, and where it had been dragged) when the controls go back. Small screens show one panel at a time instead.
+  let swapped = null;
+  function swapPanels() {
+    const L = $("#legend"), on = $("#controls").classList.contains("onscene") && !small(); if (on === !!swapped) return;
+    if (on) { swapped = { closed: L.hidden }; L.hidden = false; $("#bLeg").hidden = true; }
+    else { const closed = swapped.closed || small(); swapped = null; L.hidden = closed; $("#bLeg").hidden = !closed; }
+    legendFold(true);
+  }
   function panelHome() {
+    flowsIconHome(); swapPanels();
     const on = inBelow(), box = $("#below");
     for (const id of ["menu", "legend", "info"]) {
       const el = $("#" + id); if (!HOME[id]) el.before(HOME[id] = document.createComment(id));
-      if (on !== (el.parentNode === box)) { if (on) box.appendChild(el); else HOME[id].after(el); }
+      const to = on ? box : id === "legend" && swapped ? $(".work") : HOME[id].parentNode;
+      if (el.parentNode !== to) { if (to === HOME[id].parentNode) HOME[id].after(el); else to.appendChild(el); }
     }
     const c = $("#controls"); if (c.classList.contains("onscene") && c.parentNode !== (on ? box : $("#scene"))) (on ? box : $("#scene")).appendChild(c);
     placeLegend(); fitMenu(); fitInfo();
@@ -106,7 +120,7 @@
   function dragLegend() {
     const L = $("#legend"); let d = null;
     L.addEventListener("pointerdown", (e) => {
-      if (e.button || e.target.closest("button, summary, a, input") || (e.pointerType === "touch" && !e.target.closest(".hd")) || small()) return;
+      if (e.button || e.target.closest("button, summary, a, input") || (e.pointerType === "touch" && !e.target.closest(".hd")) || small() || swapped) return;
       const b = L.getBoundingClientRect(); if (e.clientX > b.left + L.clientWidth + 1) return; // its scroll bar
       const s = $("#scene").getBoundingClientRect(); d = { x: e.clientX - b.left + s.left, y: e.clientY - b.top + s.top, w: b.width, sx: e.clientX, sy: e.clientY }; L.setPointerCapture(e.pointerId);
     });
@@ -117,7 +131,7 @@
     const end = () => { if (d && d.on) legPos = { x: L.offsetLeft, y: L.offsetTop, w: d.w }; d = null; L.classList.remove("drag"); };
     L.addEventListener("pointerup", end); L.addEventListener("pointercancel", end);
     if (small()) { L.hidden = true; $("#bLeg").hidden = false; }
-    panelHome(); addEventListener("resize", panelHome); document.addEventListener("fullscreenchange", panelHome);
+    panelHome(); addEventListener("resize", panelHome); MOBILE.addEventListener("change", panelHome); document.addEventListener("fullscreenchange", panelHome);
     const ro = new ResizeObserver(placeLegend); ro.observe($("#scene")); ro.observe(L);
   }
   function updateLegend() {
@@ -412,7 +426,7 @@
   function makeTags() {
     const box = $("#tags"); box.innerHTML = "";
     tagEls = PARTS.map((p) => { const el = document.createElement("div"); el.className = "tag"; el.style.setProperty("--c", p.color); el.innerHTML = `${p.name}<i></i>${GAUGE_OF[p.id] ? '<span class="gg"><b></b><s></s></span>' : ""}`; el.dataset.sel = p.id; box.appendChild(el); el.hidden = true; return { p, el, leg: el.querySelector("i"), x: -1, y: -1, ax: -1, ay: -1, w: 0, vis: false }; });
-    box.addEventListener("click", (e) => { const t = e.target.closest(".tag"); if (t) select(t.dataset.sel); });
+    box.addEventListener("click", (e) => { const t = e.target.closest(".tag"); if (t) { e.stopPropagation(); select(t.dataset.sel); } }); // not on to the page's own click handler, which would close it again
   }
   const placed = new Float32Array(PARTS.length * 4), legs = new Float32Array(PARTS.length * 4), linePts = new Float32Array(4000), lastVP = new Float32Array(16);
   let tagsDirty = true, obstN = 0, obstAge = 99, obst = new Float32Array(48);
@@ -582,7 +596,15 @@
   // ---- camera: flights between views, the tour, turning
   let flight = null, touring = false, tourT = 0, tourPts = null;
   const curPose = (o) => { const cp = Math.cos(cam.pitch); o[0] = cam.x; o[1] = cam.y; o[2] = cam.z; o[3] = cam.x + Math.sin(cam.yaw) * cp * 100; o[4] = cam.y + Math.sin(cam.pitch) * 100; o[5] = cam.z - Math.cos(cam.yaw) * cp * 100; return o; };
-  function fly(pose, dur = 1.8) { touring = false; document.body.classList.remove("cine"); if (S.cut) setCut(false); flight = { a: curPose([0, 0, 0, 0, 0, 0]), b: pose, t: 0, dur }; S.turn = false; viewState(); }
+  // the 2020 design's view: the Intake view turned 14 degrees to the left, toward that design's screens and debris barrier, and 40% farther back
+  function design2020Pose() { const p = VIEWS.intake.pose, a = -14 * Math.PI / 180, dx = p[3] - p[0], dz = p[5] - p[2]; const t = [p[0] + dx * Math.cos(a) - dz * Math.sin(a), p[4], p[2] + dx * Math.sin(a) + dz * Math.cos(a)]; const e = [0, 1, 2].map((i) => p[i] - t[i]); return [p[0] + e[0] * 0.4, p[1] + e[1] * 0.4, p[2] + e[2] * 0.4, ...t]; }
+  // the caption: the scene's own text, or the 2020 design's while its view shows (captionAt: where that view is)
+  const CAPTION = ["eyebrow", "t"].map((c) => $("#caption ." + c).textContent).concat($("#caption p").innerHTML);
+  const CAPTION_2020 = ['2020 intake design · Replaced in <button class="linkbtn" id="cap2024" title="Back to the intake as built in 2024">2024</button>', "Screens out in the lagoon", "This design had wedgewire screens in the lagoon, inside a debris barrier, with pipes to the shore. The traveling screens built in 2024 on the south shore replaced it."];
+  let captionAt = null, before2020 = null; // before2020: the view to go back to
+  function caption(at = null) { captionAt = at; const c = at ? CAPTION_2020 : CAPTION; $("#caption .eyebrow").innerHTML = c[0]; $("#caption .t").textContent = c[1]; $("#caption p").innerHTML = c[2]; }
+  function captionStep() { if (captionAt && !flight && Math.hypot(cam.x - captionAt[0], cam.y - captionAt[1], cam.z - captionAt[2]) > 120) caption(); } // gone elsewhere, with the keys or a numbered view
+  function fly(pose, dur = 1.8) { touring = false; document.body.classList.remove("cine"); caption(); if (S.cut) setCut(false); flight = { a: curPose([0, 0, 0, 0, 0, 0]), b: pose, t: 0, dur }; S.turn = false; viewState(); }
   // the tour: 40 s at its default pace (the benchmark runs it at twice that, so its scripted fly-through stays 20 s)
   const TOUR0 = [
     [6, [-72, 22, -44], [-114, 2, 14], "intake"], [11.2, [-62, 28, 92], [-112, 4, 34], "pumps"], [16.2, [82, 62, -176], [158, 6, -74], "pretreat"],
@@ -613,7 +635,7 @@
     document.body.classList.toggle("cine", touring);
     if (on) { onlyPanel("tour"); const c = curPose([0, 0, 0, 0, 0, 0]); tourPts = [[0, c.slice(0, 3), c.slice(3), null], ...TOUR]; tourT = 0; hideMenu(); if (S.view !== "3d") setView("3d"); }
     else setCut(false);
-    viewState();
+    caption(); viewState();
   }
   const cr = (p0, p1, p2, p3, t) => { const t2 = t * t, t3 = t2 * t; return 0.5 * (2 * p1 + (-p0 + p2) * t + (2 * p0 - 5 * p1 + 4 * p2 - p3) * t2 + (-p0 + 3 * p1 - 3 * p2 + p3) * t3); };
   const tE = [0, 0, 0], tL = [0, 0, 0];
@@ -628,7 +650,7 @@
     const stage = (u > 0.33 || !b[3] ? c[3] : b[3]) || null;
     if (stage && stage !== tourStage) { tourStage = stage; tagsDirty = true; const stp = findPart(stage).step; showStep(stp); for (const btn of $$("#stages button")) btn.classList.toggle("on", STAGES.find((s) => s.id === btn.dataset.sel)?.step === stp); const p = findPart(stage); $("#caption .t").textContent = (p.step ? p.step + " · " : "") + p.name; $("#caption .eyebrow").textContent = "Follow the water · " + p.stage; }
     setCut(T > 19.4 && T < 24.2);
-    if (tourT >= TOUR_LEN) { touring = false; obstAge = 99; tagsDirty = true; document.body.classList.remove("cine"); $("#caption .t").textContent = "Seawater to drinking water"; $("#caption .eyebrow").textContent = "Agua Hedionda Lagoon · Carlsbad, CA"; for (const btn of $$("#stages button")) btn.classList.remove("on"); showStep(0); tourStage = null; viewState(); if (BENCH) window.__benchDone = true; }
+    if (tourT >= TOUR_LEN) { touring = false; obstAge = 99; tagsDirty = true; document.body.classList.remove("cine"); caption(); for (const btn of $$("#stages button")) btn.classList.remove("on"); showStep(0); tourStage = null; viewState(); if (BENCH) window.__benchDone = true; }
   }
   let tourStage = null, tourHold = false;
   function setCut(on) { S.cut = on; viewState(); }
@@ -721,14 +743,16 @@
   const rowTop = () => { const st = $("#scene").style; st.setProperty("--row", $(".tl").offsetTop + $(".tb").offsetTop + "px"); st.setProperty("--rb", $("#scene").clientWidth - $(".rb").offsetLeft + "px"); }; // where the icon row is, and where the round buttons start
   { const ro = new ResizeObserver(() => { rowTop(); fitMenu(); }); for (const q of ["#scene", "#bl", ".tl", ".rb"]) ro.observe($(q)); }
 
+  function setDesign(d) { S.design = d; for (const m of meshes) if (m.design) m.hide = m.design !== d; updateLegend(); info(); places(); }
+
   // ================= events =================
   function wire() {
     document.addEventListener("click", (e) => {
       const b = e.target.closest("button, [data-sel]"); if (!b) return;
-      if (b.dataset.sel && !b.closest("#map2d")) { select(b.dataset.sel === S.sel && b.closest(".ft") === null && !b.dataset.fly ? null : b.dataset.sel, { fly: !!b.dataset.fly || !!b.closest(".ft") }); if (b.closest("#places")) $("#scene").scrollIntoView({ behavior: "smooth" }); return; }
+      if (b.dataset.sel && !b.closest("#map2d")) { select(b.dataset.sel === S.sel && b.closest(".ft") === null && !b.dataset.fly ? null : b.dataset.sel, { fly: !!b.dataset.fly || !!b.closest(".ft") }); if (b.closest("#places") || (b.dataset.fly && b.closest(".work #legend"))) $("#scene").scrollIntoView({ behavior: "smooth" }); return; }
       if (b.dataset.scen) return preset(b.dataset.scen);
       if (b.dataset.path) { S.pathway = b.dataset.path; updateLegend(); map2d.show(); tagsDirty = true; return; }
-      if (b.dataset.design) { S.design = b.dataset.design; for (const m of meshes) if (m.design) m.hide = m.design !== S.design; updateLegend(); info(); places(); if (S.design === "design") { if (S.view !== "3d") setView("3d"); fly(VIEWS.intake.pose); } return; } // the 2020 design is a different intake: go and see it (the 2D map draws neither)
+      if (b.dataset.design) { setDesign(b.dataset.design); if (S.design === "design") { if (!captionAt) before2020 = curPose([0, 0, 0, 0, 0, 0]); if (S.view !== "3d") setView("3d"); const p = design2020Pose(); fly(p); caption(p); if (b.closest(".work")) $("#scene").scrollIntoView({ behavior: "smooth" }); } else caption(); return; } // the 2020 design is a different intake: go and see it (the 2D map draws neither)
       if (b.dataset.h) { S.hour = +b.dataset.h; $("#hour").value = S.hour; clockText(); recompute(); return; }
       if (b.dataset.view) {
         const k = b.dataset.view;
@@ -748,6 +772,10 @@
         case "fPause": S.flowsPaused = !S.flowsPaused; updateLegend(); map2d.show(); return;
         case "fRestart": restartFlows(); return;
         case "play": S.playing = !S.playing; b.textContent = S.playing ? "❚❚" : "▶"; return;
+        case "cap2024": setDesign("built"); return fly(before2020 || VIEWS.intake.pose); // back to the 2024 intake, and the view and text from before
+        case "capLegend": // the flows panel, opened out (the link is hidden while it already is)
+          if ($("#legend").hidden) closeLegend(false, true);
+          S.legAuto = true; S.legShut = false; legendFold(true); return $("#legT").focus({ preventScroll: true });
         case "bCtl": case "ctlX": return controlsOnScene();
         case "bTech": return technical();
         case "bFull": { const sc = $("#scene"); if (document.fullscreenElement) document.exitFullscreen(); else sc.requestFullscreen?.(); return; }
@@ -777,7 +805,7 @@
     if (on) onlyPanel("controls");
     c.classList.toggle("onscene", on); $("#bCtl").setAttribute("aria-pressed", String(on));
     if (on) (inBelow() ? $("#below") : $("#scene")).appendChild(c); else $(".work").appendChild(c);
-    if (on) $("#legend").classList.add("shut"), legend();
+    panelHome(); obstAge = 99; tagsDirty = true;
   }
   function preset(k) { const s = MODEL.SCENARIOS[k]; if (!s) return; Object.assign(S.set, s.set); S.scenario = k; scenarios(); recompute(); }
   function clockText() { for (const c of $$(".time .ch")) { const d = Math.abs(((S.hour - +c.dataset.h + 36) % 24) - 12); c.setAttribute("aria-pressed", String(d <= 0.5)); } const h = Math.floor(S.hour) % 24, mm = Math.floor((S.hour % 1) * 60); $("#clk").textContent = String(h).padStart(2, "0") + ":" + String(mm).padStart(2, "0"); }
@@ -949,6 +977,7 @@
       else if (flight) { flight.t += dt; const u = ease(clamp(flight.t / flight.dur, 0, 1)), a = flight.a, b = flight.b; setPose([lerp(a[0], b[0], u), lerp(a[1], b[1], u), lerp(a[2], b[2], u), lerp(a[3], b[3], u), lerp(a[4], b[4], u), lerp(a[5], b[5], u)]); if (u >= 1) flight = null; }
       else { if (S.turn) { const cx = -80, cz = -10, r = Math.hypot(cam.x - cx, cam.z - cz), a = Math.atan2(cam.z - cz, cam.x - cx) + dt * 0.06; cam.x = cx + Math.cos(a) * r; cam.z = cz + Math.sin(a) * r; cam.yaw = Math.atan2(cx - cam.x, -(cz - cam.z)); } nav.step(dt); }
     }
+    captionStep();
     lift = clamp(lift + ((S.cut ? 1 : 0) - lift) * Math.min(1, dt * 3), 0, 1);
     lightAt(S.hour);
     // camera matrices
