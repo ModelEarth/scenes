@@ -60,8 +60,43 @@
       <div class="keyn"><div id="kSal"><b></b>ppt discharge (limit 42)</div><div id="kEn"><b></b>kWh per m³</div><div id="kPe"><b></b>people supplied</div></div>
       <div class="lbtns"><button class="btn" id="fPause" aria-pressed="false">❚❚ Pause</button><button class="btn" id="fRestart">↺ Restart</button>
         <span class="sw" role="group" aria-label="Intake design"><button data-design="built" aria-pressed="${S.design === "built"}">As built, 2024</button><button data-design="design" aria-pressed="${S.design === "design"}">2020 design</button></span></div>
-      <details class="fcd"><summary class="lgrp">The process, as a flowchart</summary><div class="fc">${STAGES.map((s, i) => `${i ? '<span class="ar">↓</span>' : ""}<button data-sel="${s.id}" data-fly="1"><em>${s.step}</em>${s.name}</button>`).join("")}</div></details></div>`;
+      <details class="fcd"><summary class="lgrp">The process, as a flowchart</summary>${flowchart()}</details></div>`;
     updateLegend();
+  }
+  // The process with its branches: the intake splits into the plant's seawater and the dilution water, reverse osmosis splits it into
+  // drinking water and brine, and the brine joins the dilution water at the pond. Chemicals, power and energy recovery feed in from the
+  // side. Every box and side tag is a part or flow, so a click selects it and flies there, as the step buttons do.
+  function flowchart() {
+    const IC = {
+      waves: '<path d="M2 9c2.5-2 4.5-2 7 0s4.5 2 7 0 4.5-2 6 0M2 15c2.5-2 4.5-2 7 0s4.5 2 7 0 4.5-2 6 0"/>',
+      pump: '<circle cx="11" cy="13" r="6"/><path d="M11 7V3h6M17 13h5M8 13h6"/>',
+      filter: '<path d="M3 4h18l-7 8v6l-4 2v-8z"/>',
+      membrane: '<path d="M5 3v18M9.7 3v18M14.3 3v18M19 3v18"/>',
+      drop: '<path d="M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z"/>',
+      basin: '<path d="M3 7v9a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7M6 13c2-1.5 4-1.5 6 0s4 1.5 6 0"/>',
+      outfall: '<path d="M3 8h12M11 4l4 4-4 4M3 18c2.5-1.6 4.5-1.6 7 0s4.5 1.6 7 0 3-1.6 4-1"/>',
+      bolt: '<path d="M13 2 4 14h7l-1 8 9-12h-7z"/>',
+      recycle: '<path d="M20 12a8 8 0 0 1-14 5M4 12a8 8 0 0 1 14-5M18 3v4h-4M6 21v-4h4"/>',
+      flask: '<path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 2 3h10a2 2 0 0 0 2-3l-5-9V3"/>',
+      home: '<path d="M3 11l9-7 9 7M5 10v10h14V10"/>',
+    };
+    const col = (id) => (findPart(id) || findFlow(id)).color, svg = (ic) => `<svg viewBox="0 0 24 24" aria-hidden="true">${IC[ic]}</svg>`;
+    const box = (id, ic, step, name, sub) => `<button class="n" data-sel="${id}" data-fly="1" style="--c:${col(id)}">${svg(ic)}<em>${step}</em><span>${name}${sub ? `<small>${sub}</small>` : ""}</span></button>`;
+    const tag = (id, ic, name) => `<button class="t" data-sel="${id}" data-fly="1" style="--c:${col(id)}">${svg(ic)}${name}</button>`;
+    const arrow = (txt, flow) => `<div class="a" style="color:${col(flow)}">${txt}</div>`, trunk = `<div class="vl" style="--c:${col("dil")}"></div>`;
+    return `<div class="fcb">
+      ${box("intake", "waves", 1, "Intake", "lagoon seawater")}<div></div>
+      ${arrow("↓ seawater", "sea")}${arrow("↘ extra seawater", "dil")}
+      ${box("pumps", "pump", 2, "Pumping")}${box("dilutionPumps", "pump", 6, "Dilution pumps")}
+      ${arrow("↓", "sea")}${trunk}
+      <div>${box("pretreat", "filter", 3, "Pretreatment")}<div class="ts">${tag("deliv", "flask", "chemicals in")}</div></div>${trunk}
+      ${arrow("↓ filtered", "filt")}${trunk}
+      <div>${box("ro", "membrane", 4, "Reverse osmosis")}<div class="ts">${tag("power", "bolt", "power in")}${tag("erd", "recycle", "energy recovery")}</div></div>${trunk}
+      <div class="a2"><span style="color:${col("drink")}">↓ fresh, about half</span><span style="color:${col("brine")}">brine ↘</span></div>${trunk}
+      ${box("product", "drop", 5, "Drinking water")}${box("pond", "basin", 6, "Dilution pond", "brine meets seawater")}
+      ${arrow("↓ pipeline inland", "drink")}${arrow("↓ diluted", "out")}
+      <div class="end" style="--c:${col("drink")}">${svg("home")}<span>Regional supply<small>San Diego County</small></span></div>${box("outfall", "outfall", 7, "Discharge", "to the Pacific")}
+    </div>`;
   }
   // Dragged by its title or any empty part of it (by the title only with a finger, so the rest can scroll), and kept inside the
   // scene. On small screens it's below the model, and doesn't move. Closing it shows the
@@ -270,7 +305,7 @@
     const fl = id && findFlow(id); if (fl && !PATH_FLOWS(S.pathway).includes(id)) { S.pathway = fl.paths[0] || "all"; updateLegend(); tagsDirty = true; }
     if (id) S.legAuto = false; info(); legendFold(); fitInfo();
     showStep(S.sel && findPart(S.sel)?.step);
-    for (const b of $$("[data-sel]")) b.classList.toggle("on", b.dataset.sel === S.sel || (S.sel && findPart(S.sel)?.step && STAGES.find((s) => s.id === b.dataset.sel)?.step === findPart(S.sel).step && b.closest("#stages,.fc")));
+    for (const b of $$("[data-sel]")) b.classList.toggle("on", b.dataset.sel === S.sel || (S.sel && findPart(S.sel)?.step && STAGES.find((s) => s.id === b.dataset.sel)?.step === findPart(S.sel).step && b.closest("#stages,.fc,.fcb")));
     for (const t of tagEls) t.el.classList.toggle("on", t.p.id === S.sel);
     map2d.show();
     if (opt.fly && S.sel) { const p = findPart(S.sel), f = findFlow(S.sel); const pose = p ? p.view : f ? findPart(f.from).view : null; if (pose && S.view === "3d") fly(pose); if (S.view === "2d" && p) map2d.center(p.at); }
@@ -537,8 +572,10 @@
   // The train crosses the whole landscape, edge to edge, on the mapped main tracks: south on the west track, then north on the
   // east one, as US double track usually runs. It moves by the scene's time, so it runs while the clock is paused too. After each
   // run it waits a while, longer when the model has fewer trains an hour. A locomotive at the front and a cab car at the back.
-  const COACH = 26, COACHES = 6, TRAIN = { dir: 0, head: 2500, wait: 0 }, qA = [0, 0, 0, 0, 0], qB = [0, 0, 0, 0, 0]; let trainT = 0;
+  // TRAIN.near is the camera's distance to the closest car this frame and TRAIN.loco to the locomotive (Infinity when off the map), and TRAIN.seen whether any car is on screen, for its sound
+  const COACH = 26, COACHES = 6, TRAIN = { dir: 0, head: 2500, wait: 0, near: Infinity, loco: Infinity, seen: false, at: -1 }, qS = [0, 0, 0], qA = [0, 0, 0, 0, 0], qB = [0, 0, 0, 0, 0]; let trainT = 0;
   function trainRun(dt, perHour, lamps) {
+    TRAIN.near = TRAIN.loco = Infinity; TRAIN.seen = false; TRAIN.at = trainT;
     const tr = site.rail && site.rail[TRAIN.dir]; if (!tr) return;
     if (TRAIN.wait > 0) { TRAIN.wait -= dt * perHour / 3; return; }
     TRAIN.head += dt * 36; // 80 mph, where the limit is 90
@@ -548,6 +585,8 @@
       // each car stands on its two ends, so it turns smoothly through the curves; the traces run north to south
       WORLD.along(tr, TRAIN.dir ? tr.len - c - 9 : c + 9, qA); WORLD.along(tr, TRAIN.dir ? tr.len - c + 9 : c - 9, qB);
       const dx = qA[0] - qB[0], dz = qA[2] - qB[2], l = Math.hypot(dx, dz) || 1, ca = dx / l, sa = dz / l, x = (qA[0] + qB[0]) / 2, y = (qA[1] + qB[1]) / 2, z = (qA[2] + qB[2]) / 2;
+      const dc = Math.hypot(cam.x - x, cam.y - y, cam.z - z); TRAIN.near = Math.min(TRAIN.near, dc); if (k === 0) TRAIN.loco = dc;
+      if (!TRAIN.seen && view) { GPU.project(view.vp, x, y + 2, z, 1, 1, qS); TRAIN.seen = qS[2] > 0 && qS[0] > -0.03 && qS[0] < 1.03 && qS[1] > -0.03 && qS[1] < 1.03; }
       const loco = k === 0, end = loco || k === COACHES - 1;
       vbox(x, y, z, 12, 0.9, 1.1, ca, sa, 0xff2c2c2e); // wheels and underframe
       vbox(x, y + 0.9, z, 12.6, loco ? 3.4 : 3.7, 1.55, ca, sa, end ? 0xffa85a24 : 0xffc6c2bc);
@@ -674,7 +713,7 @@
   // ================= sound: soft nature music (a slow pad and kalimba-like notes), surf, wind, birds by day, crickets at
   // night, and the plant's hum only close to the pumps, kept low. Off until the visitor turns it on (M, the speaker button, or the menu) ========
   const audio = (() => {
-    let ac = null, master, muted = true, surf, wind, hum, pad, pl, crick, chord = -1, nextNote = 2, nextBird = 3;
+    let ac = null, master, muted = true, surf, wind, hum, pad, pl, crick, rail, railTone, trainB, clk, clackBuf, hornB, hornDone = false, lastLoco = Infinity, lastLocoT = 0, dop = 1, chord = -1, nextNote = 2, nextBird = 3, nextClack = 0;
     // D major pentatonic: pad chords (D, Bm, G, A) and the notes the plucks choose from
     const CH = [[146.8, 220, 293.7, 370], [123.5, 185, 246.9, 293.7], [98, 146.8, 196, 246.9], [110, 164.8, 220, 277.2]];
     const NOTES = [293.7, 329.6, 370, 440, 493.9, 587.3, 659.3, 740];
@@ -694,6 +733,19 @@
       pad = ac.createGain(); pad.gain.value = 0.045; const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 700; pad.connect(lp); lp.connect(master); lp.connect(dl);
       pl = ac.createGain(); pl.gain.value = 0.11; pl.connect(master); pl.connect(dl);
       // crickets: a 4.4 kHz tone trilled at 30 Hz, chirping on and off (gain set each frame)
+      // the train. Wheels on rail: a rumble, a roar and a hiss, through a lowpass that opens as the train comes near (distance takes
+      // the highs off first; laptop and phone speakers drop most of what's below 150 Hz, so the roar carries the rumble there).
+      rail = ac.createGain(); rail.gain.value = 0; railTone = ac.createBiquadFilter(); railTone.type = "lowpass"; railTone.frequency.value = 600; railTone.Q.value = 0.5; rail.connect(railTone);
+      // everything the train makes goes through trainB, which fades it out within about a second of the train leaving the screen
+      trainB = ac.createGain(); trainB.gain.value = 0; railTone.connect(trainB);
+      { const lim = ac.createDynamicsCompressor(); lim.threshold.value = -14; lim.knee.value = 8; lim.ratio.value = 6; lim.attack.value = 0.01; lim.release.value = 0.25; trainB.connect(lim); lim.connect(master); } // so a close pass doesn't distort
+      { const n = noise(ac), part = (type, f, q, gain) => { const fl = ac.createBiquadFilter(), gg = ac.createGain(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; gg.gain.value = gain; n.connect(fl); fl.connect(gg); gg.connect(rail); };
+        part("lowpass", 150, 0.7, 0.7); part("bandpass", 380, 0.9, 0.9); part("bandpass", 1300, 0.7, 0.45); n.start(); }
+      // the horn: its own bus, so it isn't muffled with the rumble; each blast sets its own lowpass from the distance
+      hornB = ac.createGain(); hornB.gain.value = 1; hornB.connect(trainB);
+      // the wheels' clacks at the rail joints; a short burst of white noise makes each knock
+      clk = ac.createGain(); clk.gain.value = 1; clk.connect(trainB);
+      clackBuf = ac.createBuffer(1, Math.round(ac.sampleRate * 0.08), ac.sampleRate); { const d = clackBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
       crick = ac.createGain(); crick.gain.value = 0; crick.connect(master);
       const co = ac.createOscillator(); co.frequency.value = 4400; const am = ac.createGain(); am.gain.value = 0; const lfo = ac.createOscillator(); lfo.type = "square"; lfo.frequency.value = 30; const lg = ac.createGain(); lg.gain.value = 0.5; lfo.connect(lg); lg.connect(am.gain); co.connect(am); am.connect(crick); co.start(); lfo.start();
     }
@@ -706,6 +758,22 @@
       const base = 2600 + Math.random() * 1400, n = 2 + ((Math.random() * 3) | 0);
       for (let i = 0; i < n; i++) { const t0 = when + i * (0.11 + Math.random() * 0.05), o = ac.createOscillator(), gg = ac.createGain(); o.frequency.setValueAtTime(base, t0); o.frequency.exponentialRampToValueAtTime(base * (1.3 + Math.random() * 0.3), t0 + 0.05); o.frequency.exponentialRampToValueAtTime(base * 0.9, t0 + 0.09); gg.gain.setValueAtTime(0, t0); gg.gain.linearRampToValueAtTime(g, t0 + 0.01); gg.gain.linearRampToValueAtTime(0, t0 + 0.09); o.connect(gg); gg.connect(master); o.start(t0); o.stop(t0 + 0.1); }
     }
+    // a wheel set over a rail joint: a dull knock of filtered noise, with no pure tones in it (those read as a digital tick)
+    function clack(when, g) {
+      for (const [type, f, q, k, dec] of [["bandpass", 420 + Math.random() * 120, 0.9, 1, 0.07], ["lowpass", 180, 0.7, 0.9, 0.09]]) {
+        const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), gg = ac.createGain(); s.buffer = clackBuf; s.playbackRate.value = 0.8 + Math.random() * 0.2; fl.type = type; fl.frequency.value = f; fl.Q.value = q;
+        gg.gain.setValueAtTime(0, when); gg.gain.linearRampToValueAtTime(g * k, when + 0.006); gg.gain.exponentialRampToValueAtTime(0.0005, when + dec); s.connect(fl); fl.connect(gg); gg.connect(clk); s.start(when); s.stop(when + 0.1);
+      }
+    }
+    // the grade-crossing signal (long, long, short, long) on a mellowed four-chime horn (D#, F#, G#, B): softened at its high end and
+    // eased in and out, so it reads as a horn without being jarring
+    function horn(when, d, k) {
+      const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 850 + 1000 * clamp(150 / d, 0, 1); lp.Q.value = 0.5; lp.connect(hornB);
+      for (const [s0, len] of [[0, 1.1], [1.4, 1.1], [2.8, 0.45], [3.55, 1.7]]) for (const f of [311.1, 370, 415.3, 493.9]) {
+        const o = ac.createOscillator(), gg = ac.createGain(), t0 = when + s0, t1 = t0 + len; o.type = "sawtooth"; o.frequency.value = f * dop; o.detune.value = (Math.random() - 0.5) * 10;
+        gg.gain.setValueAtTime(0, t0); gg.gain.linearRampToValueAtTime(k / 4, t0 + 0.18); gg.gain.setValueAtTime(k / 4, t1 - 0.25); gg.gain.linearRampToValueAtTime(0, t1); o.connect(gg); gg.connect(lp); o.start(t0); o.stop(t1 + 0.02);
+      }
+    }
     // called each frame with the scene's clock: the chords (every 12 s), notes and birdsong follow it, so holding the clock holds the music
     function step(t, held) {
       if (!ac) return;
@@ -716,6 +784,20 @@
       wind.gain.setTargetAtTime(0.01 + S.wind * 0.004, now, 0.6);
       hum.gain.setTargetAtTime(0.35 * clamp(1 - (near(-110, 30) - 30) / 170, 0, 1) * (S.set.product / 50), now, 0.5);
       crick.gain.setTargetAtTime((t * 1.7) % 1 < 0.32 ? night * 0.018 : 0, now, 0.012);
+      // the train: louder and brighter as it nears (about 1/distance from 120 m), gone past 2.5 km, off the map or with the 3D model not
+      // drawn. Each 26 m car passing at 36 m/s swells the wheels' sound (1.4 a second), so it's plain the train is still going by.
+      const fresh = Math.abs(t - TRAIN.at) < 0.5, td = fresh ? TRAIN.near : Infinity, tl = fresh ? TRAIN.loco : Infinity, seen = fresh && TRAIN.seen;
+      trainB.gain.setTargetAtTime(seen ? 1 : 0, now, seen ? 0.15 : 0.3); // heard only while some car is on screen
+      const fall = (d) => (120 / Math.max(d, 120)) * clamp(1 - (d - 1500) / 1000, 0, 1), tk = fall(td), lk = fall(tl);
+      rail.gain.setTargetAtTime(0.85 * tk * (1 + 0.18 * Math.sin(t * 2 * Math.PI * 36 / 26)), now, 0.05);
+      railTone.frequency.setTargetAtTime(600 + 3500 * Math.max(tk, lk), now, 0.3);
+      // the horn shifts up in pitch as the locomotive comes and down as it goes: 343 / (343 + its speed away from the camera)
+      if (isFinite(tl) && isFinite(lastLoco) && t > lastLocoT) dop += (343 / (343 + clamp((tl - lastLoco) / (t - lastLocoT), -40, 40)) - dop) * 0.15;
+      lastLoco = tl; lastLocoT = t;
+            // the horn once a run, as the locomotive comes within 900 m
+      if (seen && isFinite(tl) && tl < 900 && dop > 1 && !hornDone) { hornDone = true; horn(now + 0.05, tl, 0.26 * clamp(300 / tl, 0.35, 1)); }
+      if (!isFinite(tl) || tl > 1500) hornDone = false;
+      // no clacks at the rail joints: on top of the rumble they read as a tick
       const c = Math.floor(t / 12) % CH.length;
       if (c !== chord) { chord = c; for (const f of CH[c]) { const o = ac.createOscillator(), gg = ac.createGain(); o.type = "sine"; o.frequency.value = f; o.detune.value = (Math.random() - 0.5) * 8; gg.gain.setValueAtTime(0, now); gg.gain.linearRampToValueAtTime(0.16, now + 4); gg.gain.linearRampToValueAtTime(0, now + 13); o.connect(gg); gg.connect(pad); o.start(now); o.stop(now + 13.2); } }
       if (t >= nextNote) { const i = (Math.random() * NOTES.length) | 0; pluck(NOTES[i], now); if (Math.random() < 0.3) pluck(NOTES[Math.min(NOTES.length - 1, i + 2)], now + 0.18, 0.7); nextNote = t + 1.4 + Math.random() * 2.6; }
@@ -758,7 +840,7 @@
         const k = b.dataset.view;
         if (k === "tour") return tour();
         if (k === "turn") { S.turn = !S.turn; touring = false; flight = null; viewState(); return; }
-        if (k === "cut") return setCut(!S.cut);
+        if (k === "cut") { if (S.cut) return setCut(false); fly(VIEWS.cut.pose); return setCut(true); } // fly() drops the cut, so lift after it
         if (k === "tech") return technical();
         return fly(VIEWS[k].pose);
       }

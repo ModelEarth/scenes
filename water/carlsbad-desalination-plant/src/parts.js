@@ -125,7 +125,12 @@ const VIEWS = {
   hall: { name: "RO hall", pose: [34, 92, 128, 140, 2, 0] },
   outfall: { name: "Outfall", pose: [-470, 40, 190, -250, 2, 40] },
   lagoon: { name: "Across the lagoon", pose: [-190, 75, -80, 50, 0, 15] },
-  fp: { name: "First person", pose: [-206, 5.5, 20, -120, 5, 10] },
+  // standing at eye height on the service road by the intake, where the process starts: the screens, the pump house, the lagoon and
+  // Carlsbad beyond. The old spot, over the discharge channel at 5.5 m, faced the terrace's slope and a lamp post. Up on the terrace,
+  // trees and the halls' blank walls fill an eye-level view.
+  fp: { name: "First person", pose: [-60, 7.8, 60, -114, 5, 10] },
+  // the Cutaway button flies here and lifts the roofs: down into both halls at about 44 degrees, from the west-south-west
+  cut: { name: "Cutaway", pose: [84, 104, 91, 149, 2, 4] },
 };
 const POSES = ["reset", "iso", "top", "intake", "hall", "outfall", "lagoon", "fp"].map((k) => VIEWS[k].pose);
 const findPart = (id) => PARTS.find((p) => p.id === id), findFlow = (id) => FLOWS.find((f) => f.id === id);
