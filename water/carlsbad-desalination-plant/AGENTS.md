@@ -42,7 +42,7 @@ What this scene has to keep doing, from requests made after it was first built. 
 - It follows OpenStreetMap's San Diego Subdivision main tracks: south on the west track, north on the east one. `tools/prep-wide.mjs` joins the ways into `rail` in `data/wide.json`.
 - It moves by the scene's own time, so it runs while the clock is paused, and a double-click stops it with everything else.
 - `railway` in `src/wide.js` draws the track for its whole length: a bed above the ground at railway grades, with decks on piers at the mapped bridges. The train runs on that same line.
-- With the sound on, it makes a soft rumble and a clack-clack as each car's trucks cross a rail joint, heard within about 700 m of its nearest car and louder as it passes close (`TRAIN.near`, set in `trainRun`; `rail`, `clk` and `clack` in `audio`). It's quiet while the train waits off the map, and while the 3D model isn't drawn.
+- With the sound on, it makes a soft rumble and a clack-clack as each car's trucks cross a rail joint, heard within about 1.4 km of its nearest car, with most of it above 150 Hz so laptop speakers play it and louder as it passes close (`TRAIN.near`, set in `trainRun`; `rail`, `clk` and `clack` in `audio`). It's quiet while the train waits off the map, and while the 3D model isn't drawn.
 
 ## Views
 
