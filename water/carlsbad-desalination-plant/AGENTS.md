@@ -42,6 +42,16 @@ What this scene has to keep doing, from requests made after it was first built. 
 - It follows OpenStreetMap's San Diego Subdivision main tracks: south on the west track, north on the east one. `tools/prep-wide.mjs` joins the ways into `rail` in `data/wide.json`.
 - It moves by the scene's own time, so it runs while the clock is paused, and a double-click stops it with everything else.
 - `railway` in `src/wide.js` draws the track for its whole length: a bed above the ground at railway grades, with decks on piers at the mapped bridges. The train runs on that same line.
+- With the sound on, it makes a soft rumble and a clack-clack as each car's trucks cross a rail joint, heard within about 700 m of its nearest car and louder as it passes close (`TRAIN.near`, set in `trainRun`; `rail`, `clk` and `clack` in `audio`). It's quiet while the train waits off the map, and while the 3D model isn't drawn.
+
+## Views
+
+- "First person" stands at eye height on the service road by the intake, facing the screens, the pump house and the lagoon (`VIEWS.fp`). Down by the channel or the Boulevard the view is of the terrace's slope; up on the terrace, trees and the halls' blank walls fill it.
+- "Cutaway" flies to its own view down into both halls (`VIEWS.cut`) and then lifts the roofs, since from most views the lifted roofs show little. Pressed again, it lowers them where the camera is.
+
+## The flows panel's flowchart
+
+- "The process, as a flowchart" branches, as the water does: the intake's seawater splits into the plant's feed and the dilution water, reverse osmosis splits it into drinking water and brine, and the brine meets the dilution water at the pond before the discharge. Chemicals, power and energy recovery are side tags. Each box and tag has an icon in its flow's color, and selects its part or flow and flies there (`flowchart` in `src/app.js`, `.fcb` in `src/page.html`).
 
 ## The Pacific Coast Highway (Carlsbad Boulevard)
 
