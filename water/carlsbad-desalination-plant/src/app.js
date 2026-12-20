@@ -572,10 +572,10 @@
   // The train crosses the whole landscape, edge to edge, on the mapped main tracks: south on the west track, then north on the
   // east one, as US double track usually runs. It moves by the scene's time, so it runs while the clock is paused too. After each
   // run it waits a while, longer when the model has fewer trains an hour. A locomotive at the front and a cab car at the back.
-  // TRAIN.near is the camera's distance to the closest car this frame (Infinity with none on the map), for its sound
-  const COACH = 26, COACHES = 6, TRAIN = { dir: 0, head: 2500, wait: 0, near: Infinity, at: -1 }, qA = [0, 0, 0, 0, 0], qB = [0, 0, 0, 0, 0]; let trainT = 0;
+  // TRAIN.near is the camera's distance to the closest car this frame and TRAIN.loco to the locomotive (Infinity when off the map), for its sound
+  const COACH = 26, COACHES = 6, TRAIN = { dir: 0, head: 2500, wait: 0, near: Infinity, loco: Infinity, at: -1 }, qA = [0, 0, 0, 0, 0], qB = [0, 0, 0, 0, 0]; let trainT = 0;
   function trainRun(dt, perHour, lamps) {
-    TRAIN.near = Infinity; TRAIN.at = trainT;
+    TRAIN.near = TRAIN.loco = Infinity; TRAIN.at = trainT;
     const tr = site.rail && site.rail[TRAIN.dir]; if (!tr) return;
     if (TRAIN.wait > 0) { TRAIN.wait -= dt * perHour / 3; return; }
     TRAIN.head += dt * 36; // 80 mph, where the limit is 90
@@ -585,7 +585,7 @@
       // each car stands on its two ends, so it turns smoothly through the curves; the traces run north to south
       WORLD.along(tr, TRAIN.dir ? tr.len - c - 9 : c + 9, qA); WORLD.along(tr, TRAIN.dir ? tr.len - c + 9 : c - 9, qB);
       const dx = qA[0] - qB[0], dz = qA[2] - qB[2], l = Math.hypot(dx, dz) || 1, ca = dx / l, sa = dz / l, x = (qA[0] + qB[0]) / 2, y = (qA[1] + qB[1]) / 2, z = (qA[2] + qB[2]) / 2;
-      TRAIN.near = Math.min(TRAIN.near, Math.hypot(cam.x - x, cam.y - y, cam.z - z));
+      const dc = Math.hypot(cam.x - x, cam.y - y, cam.z - z); TRAIN.near = Math.min(TRAIN.near, dc); if (k === 0) TRAIN.loco = dc;
       const loco = k === 0, end = loco || k === COACHES - 1;
       vbox(x, y, z, 12, 0.9, 1.1, ca, sa, 0xff2c2c2e); // wheels and underframe
       vbox(x, y + 0.9, z, 12.6, loco ? 3.4 : 3.7, 1.55, ca, sa, end ? 0xffa85a24 : 0xffc6c2bc);
@@ -712,7 +712,7 @@
   // ================= sound: soft nature music (a slow pad and kalimba-like notes), surf, wind, birds by day, crickets at
   // night, and the plant's hum only close to the pumps, kept low. Off until the visitor turns it on (M, the speaker button, or the menu) ========
   const audio = (() => {
-    let ac = null, master, muted = true, surf, wind, hum, pad, pl, crick, rail, clk, chord = -1, nextNote = 2, nextBird = 3, nextClack = 0, clackN = 0;
+    let ac = null, master, muted = true, surf, wind, hum, pad, pl, crick, rail, railTone, clk, clackBuf, eng, engO, hornB, hornDone = false, lastLoco = Infinity, lastLocoT = 0, dop = 1, chord = -1, nextNote = 2, nextBird = 3, nextClack = 0;
     // D major pentatonic: pad chords (D, Bm, G, A) and the notes the plucks choose from
     const CH = [[146.8, 220, 293.7, 370], [123.5, 185, 246.9, 293.7], [98, 146.8, 196, 246.9], [110, 164.8, 220, 277.2]];
     const NOTES = [293.7, 329.6, 370, 440, 493.9, 587.3, 659.3, 740];
@@ -732,15 +732,20 @@
       pad = ac.createGain(); pad.gain.value = 0.045; const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 700; pad.connect(lp); lp.connect(master); lp.connect(dl);
       pl = ac.createGain(); pl.gain.value = 0.11; pl.connect(master); pl.connect(dl);
       // crickets: a 4.4 kHz tone trilled at 30 Hz, chirping on and off (gain set each frame)
-      // the train: a soft low rumble of wheels on rail with a little hiss, louder as it passes near (gain set each frame)
-      rail = ac.createGain(); rail.gain.value = 0; rail.connect(master);
-      { const n = noise(ac), lo = ac.createBiquadFilter(), mid = ac.createBiquadFilter(), hi = ac.createBiquadFilter(), gl = ac.createGain(), gm = ac.createGain(), gh = ac.createGain();
-        lo.type = "lowpass"; lo.frequency.value = 150; lo.Q.value = 0.7; gl.gain.value = 0.8;
-        // laptop and phone speakers drop most of the rumble below 150 Hz, so the roar and the hiss carry it there
-        mid.type = "bandpass"; mid.frequency.value = 380; mid.Q.value = 0.9; gm.gain.value = 1.4;
-        hi.type = "bandpass"; hi.frequency.value = 1100; hi.Q.value = 0.7; gh.gain.value = 0.45;
-        n.connect(lo); lo.connect(gl); gl.connect(rail); n.connect(mid); mid.connect(gm); gm.connect(rail); n.connect(hi); hi.connect(gh); gh.connect(rail); n.start(); }
-      clk = ac.createGain(); clk.gain.value = 0; clk.connect(master); // the wheels' clacks at the rail joints, through the same distance
+      // the train. Wheels on rail: a rumble, a roar and a hiss, through a lowpass that opens as the train comes near (distance takes
+      // the highs off first; laptop and phone speakers drop most of what's below 150 Hz, so the roar carries the rumble there).
+      rail = ac.createGain(); rail.gain.value = 0; railTone = ac.createBiquadFilter(); railTone.type = "lowpass"; railTone.frequency.value = 600; railTone.Q.value = 0.5; rail.connect(railTone); railTone.connect(master);
+      { const n = noise(ac), part = (type, f, q, gain) => { const fl = ac.createBiquadFilter(), gg = ac.createGain(); fl.type = type; fl.frequency.value = f; fl.Q.value = q; gg.gain.value = gain; n.connect(fl); fl.connect(gg); gg.connect(rail); };
+        part("lowpass", 150, 0.7, 0.7); part("bandpass", 380, 0.9, 0.9); part("bandpass", 1300, 0.7, 0.45); n.start(); }
+      // the diesel locomotive: a low, throbbing drone of two detuned saws (its pitch follows the Doppler shift, set each frame)
+      eng = ac.createGain(); eng.gain.value = 0; eng.connect(railTone);
+      { const lp = ac.createBiquadFilter(), am = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain(); lp.type = "lowpass"; lp.frequency.value = 650; lp.Q.value = 1.2; am.gain.value = 0.75; lfo.frequency.value = 9; lg.gain.value = 0.25; lfo.connect(lg); lg.connect(am.gain); lp.connect(am); am.connect(eng);
+        engO = [52, 78.4, 104.6].map((f, i) => { const o = ac.createOscillator(), og = ac.createGain(); o.type = "sawtooth"; o.frequency.value = f; og.gain.value = [0.5, 0.35, 0.2][i]; o.connect(og); og.connect(lp); o.start(); return [o, f]; }); lfo.start(); }
+      // the horn: its own bus, so it isn't muffled with the rumble; each blast sets its own lowpass from the distance
+      hornB = ac.createGain(); hornB.gain.value = 1; hornB.connect(master);
+      // the wheels' clacks at the rail joints; a short burst of white noise makes each knock
+      clk = ac.createGain(); clk.gain.value = 1; clk.connect(master);
+      clackBuf = ac.createBuffer(1, Math.round(ac.sampleRate * 0.08), ac.sampleRate); { const d = clackBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1; }
       crick = ac.createGain(); crick.gain.value = 0; crick.connect(master);
       const co = ac.createOscillator(); co.frequency.value = 4400; const am = ac.createGain(); am.gain.value = 0; const lfo = ac.createOscillator(); lfo.type = "square"; lfo.frequency.value = 30; const lg = ac.createGain(); lg.gain.value = 0.5; lfo.connect(lg); lg.connect(am.gain); co.connect(am); am.connect(crick); co.start(); lfo.start();
     }
@@ -753,9 +758,19 @@
       const base = 2600 + Math.random() * 1400, n = 2 + ((Math.random() * 3) | 0);
       for (let i = 0; i < n; i++) { const t0 = when + i * (0.11 + Math.random() * 0.05), o = ac.createOscillator(), gg = ac.createGain(); o.frequency.setValueAtTime(base, t0); o.frequency.exponentialRampToValueAtTime(base * (1.3 + Math.random() * 0.3), t0 + 0.05); o.frequency.exponentialRampToValueAtTime(base * 0.9, t0 + 0.09); gg.gain.setValueAtTime(0, t0); gg.gain.linearRampToValueAtTime(g, t0 + 0.01); gg.gain.linearRampToValueAtTime(0, t0 + 0.09); o.connect(gg); gg.connect(master); o.start(t0); o.stop(t0 + 0.1); }
     }
-    // a wheel set over a rail joint: a dull thump with a faint metallic tick
+    // a wheel set over a rail joint: a knock of filtered noise, a short low thump and the rail's brief ring
     function clack(when, g) {
-      for (const [f, gn, dec] of [[220, g, 0.08], [2400, g * 0.45, 0.025]]) { const o = ac.createOscillator(), gg = ac.createGain(); o.type = f < 200 ? "sine" : "triangle"; o.frequency.setValueAtTime(f, when); if (f < 200) o.frequency.exponentialRampToValueAtTime(f * 0.6, when + dec); gg.gain.setValueAtTime(0, when); gg.gain.linearRampToValueAtTime(gn, when + 0.004); gg.gain.exponentialRampToValueAtTime(0.0005, when + dec); o.connect(gg); gg.connect(clk); o.start(when); o.stop(when + dec + 0.02); }
+      const s = ac.createBufferSource(), bp = ac.createBiquadFilter(), gg = ac.createGain(); s.buffer = clackBuf; bp.type = "bandpass"; bp.frequency.value = 900 + Math.random() * 300; bp.Q.value = 1.4;
+      gg.gain.setValueAtTime(0, when); gg.gain.linearRampToValueAtTime(g, when + 0.003); gg.gain.exponentialRampToValueAtTime(0.0005, when + 0.05); s.connect(bp); bp.connect(gg); gg.connect(clk); s.start(when); s.stop(when + 0.08);
+      for (const [f, k, dec] of [[160, 0.6, 0.07], [2300 + Math.random() * 400, 0.18, 0.09]]) { const o = ac.createOscillator(), go = ac.createGain(); o.frequency.setValueAtTime(f, when); if (f < 300) o.frequency.exponentialRampToValueAtTime(85, when + dec); go.gain.setValueAtTime(0, when); go.gain.linearRampToValueAtTime(g * k, when + 0.003); go.gain.exponentialRampToValueAtTime(0.0005, when + dec); o.connect(go); go.connect(clk); o.start(when); o.stop(when + dec + 0.02); }
+    }
+    // the grade-crossing signal on a five-chime horn (D#, F#, G#, B, D#): long, long, short, long
+    function horn(when, d, k) {
+      const lp = ac.createBiquadFilter(); lp.type = "lowpass"; lp.frequency.value = 1400 + 2600 * clamp(150 / d, 0, 1); lp.Q.value = 0.6; lp.connect(hornB);
+      for (const [s0, len] of [[0, 1.1], [1.4, 1.1], [2.8, 0.45], [3.55, 1.7]]) for (const f of [311.1, 370, 415.3, 493.9, 622.3]) {
+        const o = ac.createOscillator(), gg = ac.createGain(), t0 = when + s0, t1 = t0 + len; o.type = "sawtooth"; o.frequency.value = f * dop; o.detune.value = (Math.random() - 0.5) * 10;
+        gg.gain.setValueAtTime(0, t0); gg.gain.linearRampToValueAtTime(k / 5, t0 + 0.06); gg.gain.setValueAtTime(k / 5, t1 - 0.1); gg.gain.linearRampToValueAtTime(0, t1); o.connect(gg); gg.connect(lp); o.start(t0); o.stop(t1 + 0.02);
+      }
     }
     // called each frame with the scene's clock: the chords (every 12 s), notes and birdsong follow it, so holding the clock holds the music
     function step(t, held) {
@@ -767,11 +782,23 @@
       wind.gain.setTargetAtTime(0.01 + S.wind * 0.004, now, 0.6);
       hum.gain.setTargetAtTime(0.35 * clamp(1 - (near(-110, 30) - 30) / 170, 0, 1) * (S.set.product / 50), now, 0.5);
       crick.gain.setTargetAtTime((t * 1.7) % 1 < 0.32 ? night * 0.018 : 0, now, 0.012);
-      // the train: heard within about 1.4 km, fading with distance; quiet once its cars leave the map or the 3D model isn't drawn
-      const td = Math.abs(t - TRAIN.at) < 0.5 ? TRAIN.near : Infinity, tk = clamp(1 - (td - 40) / 1400, 0, 1) ** 1.5;
-      rail.gain.setTargetAtTime(0.35 * tk, now, 0.35); clk.gain.setTargetAtTime(tk, now, 0.2);
-      // at 36 m/s each 26 m car brings two trucks over a joint: clack-clack ... clack-clack
-      if (tk > 0.01 && t >= nextClack) { clack(now, 0.2); clack(now + 0.07, 0.16); nextClack = t + (clackN++ % 2 ? 0.46 : 0.26); }
+      // the train: louder and brighter as it nears (about 1/distance from 70 m), gone past 2.5 km, off the map or with the 3D model not
+      // drawn. Close by, each 26 m car passing at 36 m/s swells the wheels' sound a little (1.4 a second).
+      const fresh = Math.abs(t - TRAIN.at) < 0.5, td = fresh ? TRAIN.near : Infinity, tl = fresh ? TRAIN.loco : Infinity;
+      const fall = (d) => (70 / Math.max(d, 70)) * clamp(1 - (d - 1500) / 1000, 0, 1), tk = fall(td), lk = fall(tl);
+      rail.gain.setTargetAtTime(0.8 * tk * (1 + 0.35 * tk * Math.sin(t * 2 * Math.PI * 36 / 26)), now, 0.06);
+      railTone.frequency.setTargetAtTime(600 + 3500 * Math.max(tk, lk), now, 0.3);
+      // the locomotive's drone and horn shift up in pitch as it comes and down as it goes: 343 / (343 + its speed away from the camera)
+      if (isFinite(tl) && isFinite(lastLoco) && t > lastLocoT) dop += (343 / (343 + clamp((tl - lastLoco) / (t - lastLocoT), -40, 40)) - dop) * 0.15;
+      lastLoco = tl; lastLocoT = t;
+      eng.gain.setTargetAtTime(0.45 * lk, now, 0.2); for (const [o, f] of engO) o.frequency.setTargetAtTime(f * dop, now, 0.1);
+      // the horn once a run, as the locomotive comes within 900 m
+      if (isFinite(tl) && tl < 900 && dop > 1 && !hornDone) { hornDone = true; horn(now + 0.05, tl, 0.5 * clamp(300 / tl, 0.35, 1)); }
+      if (!isFinite(tl) || tl > 1500) hornDone = false;
+      // the joints, within about 450 m: per car, the trucks at the end of one car and the start of the next, two axles each:
+      // da-da da-da ... da-da da-da
+      const tc = clamp(1 - td / 450, 0, 1);
+      if (tc > 0.02 && t >= nextClack) { const g = 0.45 * tc * tc; clack(now, g); clack(now + 0.07, g * 0.8); clack(now + 0.24, g * 0.9); clack(now + 0.31, g * 0.75); nextClack = t + 26 / 36; }
       const c = Math.floor(t / 12) % CH.length;
       if (c !== chord) { chord = c; for (const f of CH[c]) { const o = ac.createOscillator(), gg = ac.createGain(); o.type = "sine"; o.frequency.value = f; o.detune.value = (Math.random() - 0.5) * 8; gg.gain.setValueAtTime(0, now); gg.gain.linearRampToValueAtTime(0.16, now + 4); gg.gain.linearRampToValueAtTime(0, now + 13); o.connect(gg); gg.connect(pad); o.start(now); o.stop(now + 13.2); } }
       if (t >= nextNote) { const i = (Math.random() * NOTES.length) | 0; pluck(NOTES[i], now); if (Math.random() < 0.3) pluck(NOTES[Math.min(NOTES.length - 1, i + 2)], now + 0.18, 0.7); nextNote = t + 1.4 + Math.random() * 2.6; }
