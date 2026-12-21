@@ -248,7 +248,7 @@
       <p><b>The landscape around.</b> Beyond the mapped site, a 7.2 × 6.4 km area comes from OpenStreetMap (© OpenStreetMap contributors, ODbL): the coastline and the rest of Agua Hedionda Lagoon, land use (neighborhoods, shops, parks, golf, woods, scrub, farms and the flower fields, beaches, wetlands), about 2,000 roads and the rail line, their bridges, and about 2,800 buildings. Ground heights come from the Terrarium elevation tiles (Mapzen / AWS Open Data, from USGS 3DEP and NED) on a 40 m grid. Building heights use OpenStreetMap's height or levels where a building has them (about a dozen do), and otherwise an estimate from its type and footprint: homes 3.4 m to the eaves for one story or 6 m for two, apartments 8.5 m, shops and offices 6.5 m, hotels 10 m, schools 5 m, garages 2.8 m. Homes and apartments get hipped clay-tile or shingle roofs 2 to 3 m high; shops, offices and schools get flat roofs. Trees are placed by land use and kept off roads, buildings and the beach. The bridge carrying Carlsbad Boulevard over the discharge channel is placed from OpenStreetMap's bridge ways; its deck, piers and parapets are illustrative.</p>
       <p><b>From public documents.</b> Which components there are and how the water moves between them, the design flows, the permit's limits, the 2024 intake, the reverse osmosis building's height, and the numbers of pressure vessels, membranes and energy recovery devices (San Diego Water Board, 2020; draft permit R9-2026-0007; San Diego County Water Authority; Pumps &amp; Systems; Coastal Commission, 2008).</p>
       <p><b>Approximate.</b> Where the intake screens, the intake pumps and the dilution pumps are, from the documents' descriptions and the 2020 schematic, which isn't to scale.</p>
-      <p><b>Illustrative.</b> Equipment sizes, shapes and arrangement; pipe routes, which are drawn above the ground so they can be seen; the product water tanks; the heights of the other buildings, estimated from their shadows in the aerial (each estimate is in its panel); trees, reeds, boats, lamps and vehicles; the train, which follows the mapped tracks across the whole landscape but runs on the scene's own time, more often than a timetable would; the surf's foam lines; the water drawn over the sand bar the photo shows in the discharge channel; and the power, traffic, rail, data and payment lines. The chemical delivery line and its truck follow the plant's mapped service roads (OpenStreetMap); which roads the trucks really use is assumed.</p>
+      <p><b>Illustrative.</b> Equipment sizes, shapes and arrangement; pipe routes, which are drawn above the ground so they can be seen; the product water tanks; the heights of the other buildings, estimated from their shadows in the aerial (each estimate is in its panel); trees, reeds, boats, lamps, vehicles and offshore wildlife; the train, which follows the mapped tracks across the whole landscape but runs on the scene's own time, more often than a timetable would; the surf's foam lines; the water drawn over the sand bar the photo shows in the discharge channel; and the power, traffic, rail, data and payment lines. The chemical delivery line and its truck follow the plant's mapped service roads (OpenStreetMap); which roads the trucks really use is assumed.</p>
       <p><b>Simulated.</b> Every changing number comes from a small water, salt and energy balance with stated assumptions. Nothing here is live data from the plant. The draft permit was to be considered on December 9, 2026; check whether it was adopted before calling it a permit.</p>`;
   }
   function compareFig() {
@@ -305,6 +305,7 @@
           const score = (hit ? 100 : 0) + ln * 3 + Math.hypot(dx0, dz0) * 0.04;
           if (!best || score < best[0]) best = [score, cx, cz, r];
         }
+        if (!best) best = [0, x, z, [x - w / 2, z - h / 2, x + w / 2, z + h / 2]];
         placed.push(best[3]);
         const cx = best[1].toFixed(1), cz = best[2].toFixed(1);
         out.push(`<g class="nm" data-sel="${p.id}" role="button" tabindex="0" aria-label="${p.name}" style="--c:${p.color}"><path d="M${x} ${z}L${cx} ${cz}" stroke="${p.color}"/><g class="lb" data-at="${cx} ${cz}" transform="translate(${cx} ${cz}) scale(${k})"><rect x="${-wp / 2}" y="${-hp / 2}" width="${wp}" height="${hp}" rx="6" stroke="${p.color}"/><text y="4.6" text-anchor="middle">${p.name}</text></g></g>`);
@@ -341,7 +342,17 @@
       addEventListener("resize", () => { if (S.view === "2d") apply(); });
     }
     function apply() { vb.w = clamp(vb.w, 60, W); const h = vb.w * Hh / W; vb.x = clamp(vb.x, E.west, E.east - vb.w); vb.y = clamp(vb.y, E.north, E.south - h); svg.setAttribute("viewBox", `${vb.x} ${vb.y} ${vb.w} ${h}`);
-      const k = kNow(); for (const l of labels) l.setAttribute("transform", `translate(${l.dataset.at}) scale(${k})`);
+      const k = kNow(), occupied = [];
+      // Keep the selected label first, then show only labels that fit without obscuring each other.
+      const ordered = [...labels].sort((a, b) => Number(b.parentNode.dataset.sel === S.sel) - Number(a.parentNode.dataset.sel === S.sel));
+      for (const l of ordered) {
+        l.setAttribute("transform", `translate(${l.dataset.at}) scale(${k})`);
+        l.parentNode.style.display = "";
+        const r = l.getBoundingClientRect();
+        if (occupied.some(q => r.left < q.right + 4 && r.right > q.left - 4 && r.top < q.bottom + 4 && r.bottom > q.top - 4)) {
+          l.parentNode.style.display = "none";
+        } else occupied.push(r);
+      }
       // scale bar: the longest round length under 130 px
       const mPx = 1 / (k * M), len = [10, 20, 50, 100, 200].reverse().find((m) => m * mPx <= 130) || 10;
       $("#sBar").style.width = len * mPx + "px"; $("#sTxt").textContent = len + " m";
@@ -355,6 +366,7 @@
       for (const g of svg.querySelectorAll(".nm, .fp")) g.classList.toggle("on", g.dataset.sel === sel);
       for (const g of svg.querySelectorAll(".nm")) { const c = findPart(g.dataset.sel).color; g.querySelector("rect").style.fill = g.dataset.sel === sel ? c : ""; }
       box.classList.toggle("still", S.flowsPaused);
+      if (S.view === "2d") apply();
     }
     return { build, show, center, get svg() { return svg; } };
   })();
@@ -494,7 +506,7 @@
     for (const t of tagEls) if (t.p.id !== S.sel) n = placeOne(t, W, H, show, nl, n);
   }
   // ---- vehicles: cars on Carlsbad Boulevard, a delivery truck, trains; written into a preallocated buffer each frame
-  const VMAX = 200, vBuf = new Float32Array(VMAX * 2 * 36 * 7), vU = new Uint32Array(vBuf.buffer); let vN = 0, vGPU = null;
+  const VMAX = 200, vBuf = new Float32Array((VMAX * 2 * 36 + 12000) * 7), vU = new Uint32Array(vBuf.buffer); let vN = 0, vGPU = null;
   const CARCOL = [0xffd8d8d8, 0xff2a2a2e, 0xff8a1f1f, 0xff2f4f8a, 0xffb8b8b8, 0xff3a5a3a, 0xff6a6a6a].map((c) => c >>> 0);
   const FN = [[0, 0, -1], [1, 0, 0], [0, 0, 1], [-1, 0, 0]];
   function vbox(x, y, z, hx, h, hz, ca, sa, col) {
@@ -508,6 +520,48 @@
     }
     const t = (i) => [px(C[i][0], C[i][1]), pz(C[i][0], C[i][1])]; const t0 = t(0), t1 = t(1), t2 = t(2), t3 = t(3);
     put(t0[0], y + h, t0[1], 0, 1, 0); put(t1[0], y + h, t1[1], 0, 1, 0); put(t2[0], y + h, t2[1], 0, 1, 0); put(t0[0], y + h, t0[1], 0, 1, 0); put(t2[0], y + h, t2[1], 0, 1, 0); put(t3[0], y + h, t3[1], 0, 1, 0);
+  }
+  // Illustrative offshore wildlife, with tapered bodies, dorsal fins and horizontal flukes.
+  // Meshes are built once and transformed into the existing dynamic vertex buffer.
+  function marineMesh(whale) {
+    const mesh = WORLD.Mesh();
+    const color = hex(whale ? "#65757c" : "#829ca6"), pale = hex("#b8c6c7");
+    const profile = [[-0.52, 0.04], [-0.42, 0.19], [-0.19, 0.22], [0.12, 0.18], [0.32, 0.085], [0.48, 0.035]];
+    const ring = ([x, r], j) => [x, Math.cos(j * Math.PI / 6) * r * 0.8, Math.sin(j * Math.PI / 6) * r];
+    for (let i = 1; i < profile.length; i++) for (let j = 0; j < 12; j++) {
+      mesh.quad(ring(profile[i-1], j), ring(profile[i-1], j+1), ring(profile[i], j+1), ring(profile[i], j), j >= 4 && j < 8 ? pale : color);
+    }
+    const fin = (a, b, c) => { mesh.tri(a, b, c, color); mesh.tri(c, b, a, color); };
+    fin([-0.02, 0.14, 0], [0.2, 0.1, 0], [0.14, whale ? 0.25 : 0.34, 0]);
+    for (const side of [-1, 1]) {
+      fin([-0.22, -0.03, side * 0.12], [0.1, -0.04, side * 0.1], [0.13, -0.09, side * 0.34]);
+      fin([0.4, 0, 0], [0.58, 0, side * 0.28], [0.53, 0, 0]);
+    }
+    return mesh.out();
+  }
+  const whaleMesh = marineMesh(true), dolphinMesh = marineMesh(false);
+  function swim(mesh, x, y, z, size, heading, phase) {
+    const ca = Math.cos(heading), sa = Math.sin(heading), packed = new Uint32Array(mesh.buffer);
+    for (let i = 0; i < mesh.length; i += 7) {
+      const u = mesh[i], tail = Math.max(0, u - 0.15);
+      vBuf[vN] = x + size * (u * ca - mesh[i+2] * sa);
+      vBuf[vN+1] = y + size * (mesh[i+1] + tail * Math.sin(phase) * 0.22);
+      vBuf[vN+2] = z + size * (u * sa + mesh[i+2] * ca);
+      vBuf[vN+3] = mesh[i+3] * ca - mesh[i+5] * sa;
+      vBuf[vN+4] = mesh[i+4];
+      vBuf[vN+5] = mesh[i+3] * sa + mesh[i+5] * ca;
+      vU[vN+6] = packed[i+6];
+      vN += 7;
+    }
+  }
+  function wildlife(t) {
+    // Stay west of the coastal jetties on a closed offshore route, with periodic surfacing.
+    const a = t / 60;
+    swim(whaleMesh, -430 - 24 * Math.cos(a), -0.7 + 1.4 * Math.sin(t / 4), 105 + 65 * Math.sin(a), 14, Math.atan2(65 * Math.cos(a), 24 * Math.sin(a)) + Math.PI, t * 1.6);
+    for (let i = 0; i < 5; i++) {
+      const b = t / 21 + i * 0.11;
+      swim(dolphinMesh, -415 - 20 * Math.cos(b) - (i % 2) * 7, 0.05 + 0.85 * Math.sin(t * 2.2 + i), -65 + 82 * Math.sin(b), 3.2, Math.atan2(82 * Math.cos(b), 20 * Math.sin(b)) + Math.PI, t * 5 + i);
+    }
   }
   const q5 = [0, 0, 0, 0, 0];
   let glowN = 0, glowStatic = 0;
@@ -531,6 +585,7 @@
     // delivery truck on the service roads
     if (m.trucks > 0) { const tr = site.traces.deliv, s = (t * 9) % (tr.len * 2), d = s < tr.len ? s : tr.len * 2 - s; WORLD.along(tr, d, q5); const sg = s < tr.len ? 1 : -1; const gy = G.top(q5[0] / M, q5[2] / M) + 0.6; vbox(q5[0], gy, q5[2], 4.2, 3, 1.25, q5[3] * sg, q5[4] * sg, 0xffe8e8e0); vbox(q5[0] + q5[3] * sg * 5.2, gy, q5[2] + q5[4] * sg * 5.2, 1.1, 2.6, 1.2, q5[3] * sg, q5[4] * sg, 0xff2f6fa8); }
     trainRun(clamp(t - trainT, 0, 0.1), m.trains, lamps); trainT = t;
+    wildlife(t);
     g.device.queue.writeBuffer(vGPU.buf, 0, vBuf, 0, vN);
     vGPU.count = vN / 7;
   }
