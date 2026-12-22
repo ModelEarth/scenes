@@ -23,7 +23,7 @@ const WIDE_BUILD = (() => {
   // ---- the land-use map, painted on a canvas; and a coarse class map for placing trees
   const COL = { land: "#8a836a", res: "#8d897c", com: "#8b8a86", bare: "#9a8b70", farm: "#8c8a5a", flower: "#8c8a5a", scrub: "#7a7b54", grass: "#6c8c4a", golf: "#66984a", wood: "#4d633e", wet: "#5d6f4f", sand: "#d6c9a4", water: "#1c4a50" };
   const CID = { land: 1, res: 2, com: 3, bare: 4, farm: 5, flower: 5, scrub: 6, grass: 7, golf: 8, wood: 9, wet: 10, sand: 11, water: 12, road: 13, bldg: 14 };
-  const RW = [0, 30, 18, 14, 11, 8, 6]; // road widths by class (m); 6 is rail
+  const RW = [0, 23, 18, 14, 11, 8, 6, 8]; // road widths by class (m); 6 is rail
   function paint(W, ocean) {
     const ex = W.cols * W.step - W.step, ez = W.rows * W.step - W.step, PX = 2048, PZ = Math.round(PX * ez / ex);
     const mk = (w, h) => { const c = document.createElement("canvas"); c.width = w; c.height = h; return c; };
@@ -227,16 +227,60 @@ const WIDE_BUILD = (() => {
       if (gy < 0.3) continue;
       if (b.rect) house(m, b, gy - 0.2); else flatPoly(m, b, gy - 0.2);
     }
+    // Paved ribbons follow the mapped centerlines and rendered terrain. Keep the detailed site roads
+    // and the wider landscape connected without drawing duplicate pavement across the inner site.
+    const asphalt = hex("#484b4e"), white = hex("#deded5"), yellow = hex("#e4bd62");
+    for (const [kind, points] of W.roads) {
+      if (kind === 6) continue;
+      const half = RW[kind] / 2;
+      let distance = 0;
+      for (let i = 1; i < points.length; i++) {
+        const a = points[i - 1], b = points[i];
+        const dx = b[0] - a[0], dz = b[1] - a[1], length = Math.hypot(dx, dz);
+        if (length < 0.01) continue;
+        const nx = -dz / length, nz = dx / length;
+        const steps = Math.ceil(length / 4);
+        const point = (d, offset, lift) => {
+          const x = a[0] + dx * d / length + nx * offset;
+          const z = a[1] + dz * d / length + nz * offset;
+          return [x, surface(x, z) + lift, z];
+        };
+        const ribbon = (start, end, left, right, color, lift) => {
+          m.quad(point(start, left, lift), point(start, right, lift),
+            point(end, right, lift), point(end, left, lift), color);
+        };
+        for (let j = 0; j < steps; j++) {
+          const start = length * j / steps, end = length * (j + 1) / steps;
+          const [x, , z] = point((start + end) / 2, 0, 0);
+          if (inIn(x, z) || x < W.x0 || x > x1 || z < W.z0 || z > z1) continue;
+          if (surface(x, z) <= 0.2) continue;
+          // Intermediate strips conform across the carriageway on sloping terrain.
+          for (let lane = 0; lane < 4; lane++)
+            ribbon(start, end, -half + lane * half / 2, -half + (lane + 1) * half / 2, asphalt, 0.17);
+          if (kind !== 1 && kind !== 7) continue;
+          ribbon(start, end, -half + 0.65, -half + 0.8, yellow, 0.21);
+          ribbon(start, end, half - 0.8, half - 0.65, white, 0.21);
+          if (kind === 1 && Math.floor((distance + start) / 5) % 2 === 0) {
+            for (let lane = 1; lane < 5; lane++) {
+              const offset = -half + 2.5 + lane * (2 * half - 5) / 5;
+              ribbon(start, end, offset - 0.08, offset + 0.08, white, 0.21);
+            }
+          }
+        }
+        distance += length;
+      }
+    }
     // bridges: decks on piers, with parapets (I-5, the coast highway and the rail line over the lagoons)
     const onMain = (p) => W.rail.some((L) => L.some((q) => Math.hypot(q[0] - p[0], q[1] - p[1]) < 3));
     for (const [k, p] of W.bridges) {
-      if (k === 6 && onMain(p[0])) continue; // the main line has its own, below
+      if (k === 6 && onMain(p[0])) continue;
+      if (k !== 6 && p.every(([x, z]) => inIn(x, z))) continue; // the main line has its own, below
       const w = RW[k] * 0.5, ya = ground(p[0][0], p[0][1]), yb = ground(p[p.length - 1][0], p[p.length - 1][1]);
       for (let i = 1; i < p.length; i++) {
         const a = p[i - 1], b = p[i], L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1) continue;
         const t0 = i - 1, t1 = i, n = p.length - 1, y0 = Math.max(2.5, ya + (yb - ya) * t0 / n) + 0.4, y1 = Math.max(2.5, ya + (yb - ya) * t1 / n) + 0.4;
         const ux = (b[0] - a[0]) / L, uz = (b[1] - a[1]) / L, nx = -uz * w, nz = ux * w, deck = hex(k === 6 ? "#6a5e52" : "#8f8d86"), top = hex(k === 6 ? "#4a4038" : "#3a3c3f");
-        m.quad([a[0] - nx, y0, a[1] - nz], [b[0] - nx, y1, b[1] - nz], [b[0] + nx, y1, b[1] + nz], [a[0] + nx, y0, a[1] + nz], top);
+        m.quad([a[0] - nx, y0, a[1] - nz], [a[0] + nx, y0, a[1] + nz], [b[0] + nx, y1, b[1] + nz], [b[0] - nx, y1, b[1] - nz], top);
         for (const sd of [-1, 1]) { m.quad([a[0] + sd * nx, y0 - 1.4, a[1] + sd * nz], [b[0] + sd * nx, y1 - 1.4, b[1] + sd * nz], [b[0] + sd * nx, y1 + 1, b[1] + sd * nz], [a[0] + sd * nx, y0 + 1, a[1] + sd * nz], deck); }
         for (let d = 12; d < L; d += 26) { const x = a[0] + ux * d, z = a[1] + uz * d, yy = y0 + (y1 - y0) * d / L; if (ground(x, z) < yy - 2) m.box(x, -3, z, 0.9, yy + 1.6, w * 0.8, Math.atan2(uz, ux), deck); }
       }

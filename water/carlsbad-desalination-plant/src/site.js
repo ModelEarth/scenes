@@ -9,7 +9,6 @@ const SITE_BUILD = (() => {
     const ca = Math.cos(a), sa = Math.sin(a);
     return { a, at: (u, v) => [cx * M + u * ca - v * sa, cz * M + u * sa + v * ca] };
   };
-  const BRIDGE_ZONE = (x, z) => x > -112 && x < -84 && z > -6 && z < 20; // the Boulevard's bridge and the channel under it
   function build(S, G, aerialPixels) {
     const base = Mesh(), built = Mesh(), design = Mesh(), lamps = [], E = S.extents;
     const inside = (p) => p[0] > E.west && p[0] < E.east && p[1] > E.north && p[1] < E.south;
@@ -65,6 +64,7 @@ const SITE_BUILD = (() => {
     // the bridge carrying Carlsbad Boulevard (two carriageways and their footways) over the discharge channel: a deck on two
     // rows of piers at the height of its abutments, parapets, lane lines (from OpenStreetMap's bridge ways; the structure is illustrative)
     const BRIDGE = { 34116793: 1, 157272816: 1, 921789821: 1, 921789823: 1 }; let bridgeY = 0;
+    let BRIDGE_ZONE;
     // one structure under all four ways: its axis from the carriageways, its width spanning them and the sidewalks
     {
       const ways = S.roads.filter((r) => BRIDGE[r.id]), mid = (r) => { const a = r.pts[0], b = r.pts[r.pts.length - 1]; return [(a[0] + b[0]) / 2 * M, (a[1] + b[1]) / 2 * M]; };
@@ -76,6 +76,7 @@ const SITE_BUILD = (() => {
       for (const r of ways) for (const p of r.pts) { const q = [p[0] * M, p[1] * M], v = off(q), u = along(q); v0 = Math.min(v0, v); v1 = Math.max(v1, v); u0 = Math.min(u0, u); u1 = Math.max(u1, u); ya = Math.max(ya, G.top(p[0], p[1])); }
       const y = bridgeY = Math.max(ya, 2.6) + 0.3, vc = (v0 + v1) / 2, hw = (v1 - v0) / 2 + 1.4, hl = (u1 - u0) / 2 + 1.5, uc = (u0 + u1) / 2;
       const at = (u, v) => [cx + (uc + u) * ca - (vc + v) * sa, cz + (uc + u) * sa + (vc + v) * ca];
+      BRIDGE_ZONE = (x, z) => Math.abs(along([x * M, z * M]) - uc) <= hl && Math.abs(off([x * M, z * M]) - vc) <= hw;
       const [dx, dz] = at(0, 0), concrete = hex("#c2bdb0");
       base.box(dx, y - 1.3, dz, hl, 1.3, hw, an, concrete, hex("#34373b"));
       // lamps on the parapets, two each side

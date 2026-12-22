@@ -127,7 +127,7 @@ const dh = h.map((v, i) => (i ? v - h[i - 1] : v));
 console.log("grid", cols, rows, "water cells", sea);
 
 // ---- roads by class, and bridges
-const RCL = { motorway: 1, motorway_link: 1, trunk: 2, trunk_link: 2, primary: 2, primary_link: 2, secondary: 3, secondary_link: 3, tertiary: 4, tertiary_link: 4, residential: 5, unclassified: 5, living_street: 5 };
+const RCL = { motorway: 1, motorway_link: 7, trunk: 2, trunk_link: 2, primary: 2, primary_link: 2, secondary: 3, secondary_link: 3, tertiary: 4, tertiary_link: 4, residential: 5, unclassified: 5, living_street: 5 };
 const roads = [], bridges = [];
 for (const e of J.elements) {
   const t = e.tags || {}; const k = t.railway === "rail" ? 6 : RCL[t.highway]; if (!k || !e.geometry) continue;
