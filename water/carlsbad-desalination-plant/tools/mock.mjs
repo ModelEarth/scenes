@@ -1,10 +1,11 @@
 // Builds the 9 layout mockups (mockups/mockup-N.html + core.js), renders each to mockups/mockup-N.png (640 x 360) with
 // headless Chrome, and writes mockups/mockups.json and mockups.html.
 import fs from "node:fs";
+import { fileURLToPath } from "node:url"; // .pathname gives /C:/... on Windows
 import { createRequire } from "node:module";
 import { serve } from "./serve.mjs";
 const require = createRequire(import.meta.url);
-const R = new URL("..", import.meta.url).pathname, OUT = R + "mockups/";
+const R = fileURLToPath(new URL("..", import.meta.url)), OUT = R + "mockups/";
 fs.mkdirSync(OUT, { recursive: true });
 const S = JSON.parse(fs.readFileSync(R + "data/site.json"));
 // --- reduced site data for the mockups: every other ground sample, 0.5 m steps in bytes ---
@@ -85,7 +86,7 @@ for (let i = 1; i <= 9; i++) { const h = fs.readFileSync(OUT + `mockup-${i}.html
 if (process.argv.includes("--no-shots")) process.exit(0);
 const { chromium } = require("playwright-core");
 const srv = await serve(8791);
-const browser = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true, args: ["--enable-unsafe-webgpu", "--enable-gpu", "--ignore-gpu-blocklist"] });
+const browser = await chromium.launch({ channel: "chrome", headless: true, args: ["--enable-unsafe-webgpu", "--enable-gpu", "--ignore-gpu-blocklist"] });
 const ctx = await browser.newContext({ viewport: { width: 480, height: 270 }, deviceScaleFactor: 4 / 3 });
 const only = process.argv.find((a) => /^--only=/.test(a))?.slice(7).split(",").map(Number);
 for (let i = 1; i <= 9; i++) {

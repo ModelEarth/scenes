@@ -9,7 +9,7 @@ const A = process.argv.slice(2), out = A[0], opt = (k, d) => { const i = A.index
 const W = +opt("w", 1280), H = +opt("h", 720), noNav = has("no-nav"), port = noNav ? 8792 : 8791;
 fs.mkdirSync(out, { recursive: true });
 const srv = await serve(port, { noNav });
-const browser = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: !has("headed"),
+const browser = await chromium.launch({ channel: "chrome", headless: !has("headed"),
   args: ["--enable-unsafe-webgpu", "--enable-features=Vulkan,WebGPUDeveloperFeatures", "--enable-precise-memory-info", "--js-flags=--expose-gc","--disable-background-timer-throttling", "--disable-renderer-backgrounding"] });
 const log = [];
 async function open(q = "shot") {

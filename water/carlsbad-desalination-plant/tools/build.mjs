@@ -1,10 +1,11 @@
 // Builds index.html: the page skeleton with every script, shader, style and the site data inlined, then reports its size.
 //   node tools/build.mjs [--dev]   (--dev skips minifying, for reading stack traces)
 import fs from "node:fs";
+import { fileURLToPath } from "node:url"; // .pathname gives /C:/... on Windows
 import zlib from "node:zlib";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-const R = new URL("..", import.meta.url).pathname;
+const R = fileURLToPath(new URL("..", import.meta.url));
 const dev = process.argv.includes("--dev");
 const S = JSON.parse(fs.readFileSync(R + "data/site.json"));
 const r1 = (v) => Math.round(v * 10) / 10;
