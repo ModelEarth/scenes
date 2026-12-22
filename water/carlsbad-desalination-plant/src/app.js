@@ -41,7 +41,7 @@
       // where the buttons don't fit, the same steps as a dropdown (page.html's styles show one or the other)
       `<select id="stageSel" class="pick" aria-label="Go to a step"><option value="">Steps</option>${STAGES.map((s, i) => `<option value="${s.id}">${s.step} ${SHORT[i]}</option>`).join("")}</select>`;
   }
-  const VIEWBTNS = [["reset", "Reset view"], ["top", "Top-down"], ["iso", "Isometric"], ["intake", "Intake"], ["hall", "RO hall"], ["outfall", "Outfall"], ["turn", "⟳ Turn"], ["cut", "Cutaway"], ["fp", "First person"], ["tour", "▷ Follow the water"], ["tech", "Technical view"]];
+  const VIEWBTNS = [["reset", "Reset view"], ["top", "Top-down"], ["iso", "Isometric"], ["intake", "Intake"], ["hall", "RO hall"], ["outfall", "Outfall"], ["wildlife", "Marine life"], ["turn", "⟳ Turn"], ["cut", "Cutaway"], ["fp", "First person"], ["tour", "▷ Follow the water"], ["tech", "Technical view"]];
   function viewButtons() { $("#views").innerHTML = VIEWBTNS.map(([k, n]) => `<button class="btn" data-view="${k}" aria-pressed="false">${n}</button>`).join(""); }
   const CHIP = { all: "All", drink: "Drinking water", brine: "Brine", systems: "Systems" };
   // Folded at first, to its title and the pathway buttons, with the arrow that opens it to their right. Once opened, it folds
@@ -557,10 +557,10 @@
   function wildlife(t) {
     // Stay west of the coastal jetties on a closed offshore route, with periodic surfacing.
     const a = t / 60;
-    swim(whaleMesh, -430 - 24 * Math.cos(a), -0.7 + 1.4 * Math.sin(t / 4), 105 + 65 * Math.sin(a), 14, Math.atan2(65 * Math.cos(a), 24 * Math.sin(a)) + Math.PI, t * 1.6);
+    swim(whaleMesh, -430 - 24 * Math.cos(a), -0.7 + 1.4 * Math.sin(t / 4), 35 + 32 * Math.sin(a), 14, Math.atan2(32 * Math.cos(a), 24 * Math.sin(a)) + Math.PI, t * 1.6);
     for (let i = 0; i < 5; i++) {
       const b = t / 21 + i * 0.11;
-      swim(dolphinMesh, -415 - 20 * Math.cos(b) - (i % 2) * 7, 0.05 + 0.85 * Math.sin(t * 2.2 + i), -65 + 82 * Math.sin(b), 3.2, Math.atan2(82 * Math.cos(b), 20 * Math.sin(b)) + Math.PI, t * 5 + i);
+      swim(dolphinMesh, -415 - 20 * Math.cos(b) - (i % 2) * 7, 0.05 + 0.85 * Math.sin(t * 2.2 + i), -30 + 28 * Math.sin(b), 3.2, Math.atan2(28 * Math.cos(b), 20 * Math.sin(b)) + Math.PI, t * 5 + i);
     }
   }
   const q5 = [0, 0, 0, 0, 0];

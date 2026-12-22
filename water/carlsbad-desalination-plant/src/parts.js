@@ -124,8 +124,9 @@ const VIEWS = {
   intake: { name: "Intake", pose: [-178, 38, -52, -112, 0, 14] },
   hall: { name: "RO hall", pose: [34, 92, 128, 140, 2, 0] },
   outfall: { name: "Outfall", pose: [-470, 40, 190, -250, 2, 40] },
+  wildlife: { name: "Marine life", pose: [-575, 100, 5, -430, 0, 12] },
   lagoon: { name: "Across the lagoon", pose: [-190, 75, -80, 50, 0, 15] },
   fp: { name: "First person", pose: [-206, 5.5, 20, -120, 5, 10] },
 };
-const POSES = ["reset", "iso", "top", "intake", "hall", "outfall", "lagoon", "fp"].map((k) => VIEWS[k].pose);
+const POSES = ["reset", "iso", "top", "intake", "hall", "outfall", "lagoon", "fp", "wildlife"].map((k) => VIEWS[k].pose);
 const findPart = (id) => PARTS.find((p) => p.id === id), findFlow = (id) => FLOWS.find((f) => f.id === id);
