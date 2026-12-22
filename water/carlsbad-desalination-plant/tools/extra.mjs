@@ -7,7 +7,7 @@ const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
 const out = process.argv[2]; fs.mkdirSync(out, { recursive: true });
 const srv = await serve(8793);
-const browser = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", args: ["--enable-unsafe-webgpu"] });
+const browser = await chromium.launch({ channel: "chrome", args: ["--enable-unsafe-webgpu"] });
 const log = [], R = {};
 const ready = (p) => p.waitForFunction(() => window.CarlsbadDesal && (CarlsbadDesal._frames() > 5 || document.body.classList.contains("e")), null, { timeout: 60000 });
 // phone

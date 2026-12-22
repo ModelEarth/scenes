@@ -4,14 +4,15 @@
 //   node tools/aerial.mjs crop <outdir> x z r   one crop (map units), 6x zoom, with OSM drawn
 //   node tools/aerial.mjs encode [width] [q]    write data/aerial.webp
 import fs from "node:fs";
+import { fileURLToPath } from "node:url"; // .pathname gives /C:/... on Windows
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
-const R = new URL("..", import.meta.url).pathname;
+const R = fileURLToPath(new URL("..", import.meta.url));
 const JPG = R + "../../../project/builder/config/carlsbad/carlsbad-aerial.jpg";
 const S = JSON.parse(fs.readFileSync(R + "data/site.json"));
 const [cmd, out, ...rest] = process.argv.slice(2);
-const b = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
+const b = await chromium.launch({ channel: "chrome", headless: true });
 const p = await b.newPage();
 const img = "data:image/jpeg;base64," + fs.readFileSync(JPG).toString("base64");
 const res = await p.evaluate(async ({ img, S, cmd, rest }) => {

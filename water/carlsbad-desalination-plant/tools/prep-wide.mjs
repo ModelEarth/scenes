@@ -3,10 +3,11 @@
 //   roads by class, bridges, and buildings with heights and roof styles. Coordinates are meters, x east and z south of the
 //   site origin (33.1388 N, 117.33695 W), the same equirectangular projection as the site map.
 import fs from "node:fs";
+import { fileURLToPath } from "node:url"; // .pathname gives /C:/... on Windows
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright-core");
-const R = new URL("..", import.meta.url).pathname;
+const R = fileURLToPath(new URL("..", import.meta.url));
 const J = JSON.parse(fs.readFileSync(R + "data/osm-wide.json"));
 const DEM = JSON.parse(fs.readFileSync(R + "data/dem-tiles.json"));
 const { lat0, lon0, wide: W } = J;
@@ -17,7 +18,7 @@ const IN = { x0: -524, x1: 256, z0: -250, z1: 250 };
 const inside = (x, z, m = 0) => x > IN.x0 - m && x < IN.x1 + m && z > IN.z0 - m && z < IN.z1 + m;
 
 // ---- elevation tiles, decoded in headless Chrome (canvas), as meters
-const b = await chromium.launch({ executablePath: "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome", headless: true });
+const b = await chromium.launch({ channel: "chrome", headless: true });
 const pg = await b.newPage();
 const dec = await pg.evaluate(async (tiles) => {
   const out = {};

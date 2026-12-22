@@ -1,8 +1,9 @@
 // Static test server rooted at the build folder; /project/goals/world/ answers from the project's goals/world folder.
 import http from "node:http";
 import fs from "node:fs";
+import { fileURLToPath } from "node:url"; // .pathname gives /C:/... on Windows
 import path from "node:path";
-const ROOT = path.resolve(new URL("..", import.meta.url).pathname);
+const ROOT = path.resolve(fileURLToPath(new URL("..", import.meta.url)));
 const WORLD = path.resolve(ROOT, "../../../project/goals/world");
 const T = { ".html": "text/html", ".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json", ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml" };
 export function serve(port = 8790, opts = {}) {
