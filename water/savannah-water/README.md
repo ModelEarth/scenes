@@ -1,6 +1,6 @@
-# Savannah coastal desalination — concept preview
+# Savannah water
 
-An interactive procedural WebGPU scene for a hypothetical brackish-water reverse-osmosis facility, combining the site overview and membrane cutaway in one model. Animated flow markers respond to the illustrative feed/recovery controls. Select a viewpoint, reveal the membrane hall, orbit the camera with horizontal drag or arrow keys, zoom, pause flow, or run the guided tour. The original mockups remain in mockups.html.
+Interactive WebGPU schematic of conventional surface-water treatment. The filter cutaway, flow scenarios and tour illustrate the process.
 
 Savannah's existing municipal plant is conventional surface-water treatment. The downtown riverfront map is geographic context, with no proposed plant position. OSM data downloaded from https://api.openstreetmap.org/api/0.6/map?bbox=-81.101,32.070,-81.080,32.086 on 2026-12-23, projected into local meters about 32.078° N, 81.0905° W. Building outlines and road centerlines are from OSM, river width is schematic. © OpenStreetMap contributors (ODbL 1.0).
 
