@@ -1,12 +1,12 @@
 // Shared procedural geometry for the two conceptual plant layouts.
 // Coordinates are schematic meters; they do not identify an actual facility.
-const colors={feed:'#3da8d3',filtered:'#8a9ce5',product:'#55d8a1',brine:'#f1a44f',steel:'#aabbb9',dark:'#365962',ground:'#b4b8a1'};
+const colors={feed:'#3da8d3',filtered:'#8a9ce5',treated:'#55d8a1',residuals:'#f1a44f',steel:'#aabbb9',dark:'#365962',ground:'#b4b8a1'};
 const rgb=hex=>hex.slice(1).match(/../g).map(v=>parseInt(v,16)/255);
 const routes=[
   {id:'feed',color:colors.feed,points:[[-51,-4],[-34,-4],[-17,-4]]},
   {id:'filtered',color:colors.filtered,points:[[-17,-4],[-9,-4],[15,-4]]},
-  {id:'product',color:colors.product,points:[[15,-4],[28,-4],[49,-4]]},
-  {id:'brine',color:colors.brine,points:[[12,-4],[12,21],[28,21]]}
+  {id:'treated',color:colors.treated,points:[[15,-4],[28,-4],[49,-4]]},
+  {id:'residuals',color:colors.residuals,points:[[12,-4],[12,21],[28,21]]}
 ];
 function mesh(layout){
   const verts=[];
@@ -47,13 +47,14 @@ function mesh(layout){
   box(3,0,-4,23,.5,21,colors.dark);
   for(let i=0;i<6;i++){
     box(-5+i*3,.5,-4,1.3,2.4,15,colors.filtered);
-    box(-5+i*3,2.9,-4,1.8,.3,15,'#dce5df');
+    box(-5+i*3,2.9,-4,1.8,.3,15,'#c4aa78');
+    box(-5+i*3,3.2,-4,1.6,.16,14.7,colors.feed);
   }
   for(const x of [-6,0,6,12])box(x,.5,5,.65,2.4,.65,'#5b7679');
-  tank(28,-4,6,5,colors.product);
+  tank(28,-4,6,5,colors.treated);
   box(41,0,-4,3.4,2.2,2.8,'#70898d');
   box(41,2.2,-4,2.7,.18,2.2,'#b5c3bc');
-  tank(28,21,5,4,colors.brine);
+  tank(28,21,5,4,colors.residuals);
   for(const {points,color} of routes)for(let j=1;j<points.length;j++)pipe(points[j-1],points[j],color);
   if(layout==='roof'){
     verts.length=0;
@@ -72,28 +73,28 @@ const canvas=document.querySelector('#plant');
 const status=document.querySelector('.status');
 const feed=document.querySelector('#feed'),recovery=document.querySelector('#recovery');
 const views={
-  overview:{angle:-Math.PI/4,zoom:1,focus:[0,0],cut:false,title:'Site overview',desc:'Follow the feed through pretreatment and the membrane hall, then see product and concentrate separate.'},
-  intake:{angle:-Math.PI/5,zoom:1.8,focus:[-31,-4],cut:false,title:'Intake and pretreatment',desc:'Brackish feed is conditioned before entering the reverse-osmosis membranes.'},
-  membranes:{angle:-Math.PI/4,zoom:2.15,focus:[3,-4],cut:true,title:'Membrane cutaway',desc:'The roof is lifted away to reveal six illustrative membrane racks. Pressure drives freshwater through the membranes.'},
-  product:{angle:-Math.PI/4,zoom:1.7,focus:[28,-4],cut:true,title:'Product water',desc:'Treated water enters storage and then distribution.'},
-  concentrate:{angle:-Math.PI/4,zoom:1.65,focus:[20,18],cut:true,title:'Concentrate',desc:'The rejected stream remains separate. Disposal would require site-specific studies and approvals.'}
+  overview:{angle:-Math.PI/4,zoom:1,focus:[0,0],cut:false,title:'Site overview',desc:'Follow the feed through pretreatment and the filter hall, then see treated water and residuals separate.'},
+  intake:{angle:-Math.PI/5,zoom:1.8,focus:[-31,-4],cut:false,title:'Intake and pretreatment',desc:'Raw water is conditioned before entering the reverse-osmosis filters.'},
+  filters:{angle:-Math.PI/4,zoom:2.15,focus:[3,-4],cut:true,title:'Filter cutaway',desc:'The open roof reveals six illustrative filter beds. Water passes through granular media to remove remaining particles.'},
+  treated:{angle:-Math.PI/4,zoom:1.7,focus:[28,-4],cut:true,title:'Treated water',desc:'Filtered water is disinfected before storage and distribution.'},
+  residuals:{angle:-Math.PI/4,zoom:1.65,focus:[20,18],cut:true,title:'Residuals',desc:'The model groups filter backwash and other process losses into one illustrative residual stream.'}
 };
 let selected='overview',cut=false,animate=!matchMedia('(prefers-reduced-motion: reduce)').matches,tour=false;
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 let target={...views.overview},camera={...target,focus:[...target.focus]},flowTime=0,tourTime=0;
-let flow={feed:4,recovery:.7,product:2.8,brine:1.2};
+let flow={feed:4,recovery:.95,treated:3.8,residuals:.2};
 const $=id=>document.getElementById(id);
 function balance(){
   const f=Number(feed.value),r=Number(recovery.value)/100;
-  flow={feed:f,recovery:r,product:f*r,brine:f*(1-r)};
+  flow={feed:f,recovery:r,treated:f*r,residuals:f*(1-r)};
   $('feedValue').textContent=f.toFixed(1)+' MGD';
   $('recoveryValue').textContent=Math.round(r*100)+'%';
-  $('product').textContent=flow.product.toFixed(2)+' MGD';
-  $('concentrate').textContent=flow.brine.toFixed(2)+' MGD';
+  $('treated').textContent=flow.treated.toFixed(2)+' MGD';
+  $('residuals').textContent=flow.residuals.toFixed(2)+' MGD';
   $('flow-feed').textContent=f.toFixed(2)+' MGD';
   $('flow-filtered').textContent=f.toFixed(2)+' MGD';
-  $('flow-product').textContent=flow.product.toFixed(2)+' MGD';
-  $('flow-brine').textContent=flow.brine.toFixed(2)+' MGD';
+  $('flow-treated').textContent=flow.treated.toFixed(2)+' MGD';
+  $('flow-residuals').textContent=flow.residuals.toFixed(2)+' MGD';
 }
 function selectView(name){
   selected=name;target={...views[name]};cut=target.cut;
@@ -108,7 +109,7 @@ $('cutaway').addEventListener('click',()=>{stopTour();cut=!cut;$('cutaway').setA
 $('play').addEventListener('click',()=>{animate=!animate;$('play').setAttribute('aria-pressed',String(animate));$('play').textContent=animate?'Pause flow':'Play flow'});
 $('play').setAttribute('aria-pressed',String(animate));$('play').textContent=animate?'Pause flow':'Play flow';
 $('tour').addEventListener('click',()=>{if(tour)return stopTour();tour=true;tourTime=0;selectView('overview');$('tour').setAttribute('aria-pressed','true');$('tour').textContent='Stop tour'});
-$('reset').addEventListener('click',()=>{stopTour();selectView('overview');feed.value=4;recovery.value=70;balance()});
+$('reset').addEventListener('click',()=>{stopTour();selectView('overview');feed.value=4;recovery.value=95;balance()});
 for(const button of document.querySelectorAll('[data-scenario]'))button.addEventListener('click',()=>{
   const [f,r]=button.dataset.scenario.split(',');feed.value=f;recovery.value=r;balance();
 });
